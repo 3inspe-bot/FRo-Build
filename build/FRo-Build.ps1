@@ -93,14 +93,18 @@ function New-SigningCert {
     return @{ Pfx = $pfx; Password = $pw }
 }
 
-# The folder msbuild wrote the bundle to (..._Test), copied as it is
-function Copy-PackageOutput([string]$PkgDir) {
+# Only what installs on x64: the bundle (named FRo...) and its x64 dependencies, next to F4RIS.cer
+function Copy-PackageOutput([string]$PkgDir, [string]$Name) {
     $bundle = Get-ChildItem $PkgDir -Recurse -Include *.msixbundle, *.appxbundle | Select-Object -First 1
     if (-not $bundle) { $bundle = Get-ChildItem $PkgDir -Recurse -Include *.msix, *.appx | Where-Object { $_.DirectoryName -notmatch '\\Dependencies' } | Select-Object -First 1 }
     if (-not $bundle) { throw "no package in $PkgDir" }
-    Copy-Item -Path (Join-Path $bundle.DirectoryName '*') -Destination $Dest -Recurse -Force
-    Get-ChildItem $Dest -Recurse -Include *.ps1, *.psm1, Add-AppDevPackage*, *.cer -Exclude F4RIS.cer | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-    Get-ChildItem $Dest -Recurse -Filter *.appxsym | Remove-Item -Force -ErrorAction SilentlyContinue
+    Copy-Item $bundle.FullName (Join-Path $Dest ($Name + '_x64' + $bundle.Extension))
+    $deps = Join-Path $bundle.DirectoryName 'Dependencies\x64'
+    if (Test-Path $deps) {
+        $to = Join-Path $Dest 'Dependencies\x64'
+        New-Item -ItemType Directory -Force -Path $to | Out-Null
+        Get-ChildItem $deps -File -Include *.appx, *.msix -Recurse | Copy-Item -Destination $to
+    }
 }
 
 # Byte-level edits of the FRo Mods parts that come ready-made from the official installer:
@@ -180,9 +184,15 @@ switch ($App) {
         $msb = Get-MSBuild
         $sln = Join-Path $dir 'src\Notepads.sln'
         $pkg = Join-Path $Tmp 'notes-pkg'
+        # Not tied to the original developer's Microsoft Store entry: with it, the build checks
+        # the package against that entry (name, publisher) and refuses F4RIS
+        Remove-Item (Join-Path $dir 'src\Notepads\Package.StoreAssociation.xml') -Force -ErrorAction SilentlyContinue
+        $proj = Join-Path $dir 'src\Notepads\Notepads.csproj'
+        (Get-Content $proj -Raw) -replace '\s*<None Include="Package.StoreAssociation.xml" />', '' | Set-Content $proj -NoNewline -Encoding UTF8
+        # Production is the configuration Notepads releases with; the others rename the app to Notepads-Dev
         Run nuget @('restore', $sln)
-        Run $msb @($sln, '/t:Restore', '/p:Configuration=Release', '/p:Platform=x64', '/v:minimal')
-        $props = @('/p:Configuration=Release', '/p:Platform=x64', '/p:UapAppxPackageBuildMode=SideloadOnly', '/p:AppxBundle=Always',
+        Run $msb @($sln, '/t:Restore', '/p:Configuration=Production', '/p:Platform=x64', '/v:minimal')
+        $props = @('/p:Configuration=Production', '/p:Platform=x64', '/p:UapAppxPackageBuildMode=SideloadOnly', '/p:AppxBundle=Always',
             '/p:AppxBundlePlatforms=x64', "/p:AppxPackageDir=$pkg\", '/p:AppxPackageSigningEnabled=true',
             "/p:PackageCertificateKeyFile=$($cert.Pfx)", "/p:PackageCertificatePassword=$($cert.Password)", '/m', '/v:minimal')
         if (-not (Test-Path (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Platforms\UAP\10.0.22621.0'))) {
@@ -190,7 +200,7 @@ switch ($App) {
             if ($newest) { $props += "/p:TargetPlatformVersion=$($newest.Name)" }
         }
         Run $msb (@($sln) + $props)
-        Copy-PackageOutput $pkg
+        Copy-PackageOutput $pkg 'FRoNotes'
     }
     'Player' {
         $dir = Get-Source 'Player'
@@ -202,13 +212,17 @@ switch ($App) {
             '-p:ContinuousIntegrationBuild=true', '-p:Configuration=Release', '-p:Platform=x64', '-p:UapAppxPackageBuildMode=SideloadOnly',
             '-p:AppxBundlePlatforms=x64', "-p:AppxPackageDir=$pkg\", '-p:AppxPackageSigningEnabled=true',
             "-p:PackageCertificateKeyFile=$($cert.Pfx)", "-p:PackageCertificatePassword=$($cert.Password)", '-m', '-v:minimal')
-        Copy-PackageOutput $pkg
+        Copy-PackageOutput $pkg 'FRoPlayer'
     }
     'Mods' {
         $dir = Get-Source 'Mods'
         $msb = Get-MSBuild
 
         # The interface: the web part, then the Rust programs (UI, CLI, core DLL) that carry it
+        # the shared IPC contract first: the interface takes it as a local package that is
+        # compiled when installed, with its own TypeScript
+        Push-Location (Join-Path $dir 'src\windhawk-webview-ipc-contract')
+        try { Run npm @('ci', '--no-audit', '--no-fund') } finally { Pop-Location }
         $fe = Join-Path $dir 'src\windhawk-frontend'
         Push-Location $fe
         try { Run npm @('ci', '--no-audit', '--no-fund'); Run npm @('run', 'build-tauri') } finally { Pop-Location }

@@ -21602,6 +21602,19 @@ index a91ca4e..6d29ba2 100644
  export const UNINSTALL_KEY = String.raw`HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Argus`;
  export const IFEO_KEY = String.raw`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe`;
  
+diff --git a/scripts/lib/owned-test.mjs b/scripts/lib/owned-test.mjs
+index e24ed2f..9b0ea69 100644
+--- a/scripts/lib/owned-test.mjs
++++ b/scripts/lib/owned-test.mjs
+@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
+ // instead (`<root>\APPDATA\<identifier>`, `<root>\LOCALAPPDATA\<identifier>`):
+ // the instance reads the same variable, so it is passed on to the child.
+ export function testDirectories(identifier, environment = process.env) {
+-  assert(/^dev\.argus\.taskmanager\.test\.[a-z0-9-]+$/.test(identifier), "isolated test identifier required");
++  assert(/^com\.f4ris\.frotmanager\.test\.[a-z0-9-]+$/.test(identifier), "isolated test identifier required");
+   const own = environment.ARGUS_TEST_DATA_ROOT;
+   return ["APPDATA", "LOCALAPPDATA"].map((key) => {
+     assert(own || environment[key], `${key} required`);
 diff --git a/scripts/lib/packages.mjs b/scripts/lib/packages.mjs
 index 1949348..8214d77 100644
 --- a/scripts/lib/packages.mjs
@@ -23392,6 +23405,19 @@ index c375792..a4880a3 100644
          "target/worktrees/demo/source.rs",
          "target/debug/build/sample/unrecognized/keep",
          "target/debug/incremental/sample-0000000000000/keep",
+diff --git a/tools/window-probe/src/clock_hook.rs b/tools/window-probe/src/clock_hook.rs
+index 5ea30d7..2f9ede6 100644
+--- a/tools/window-probe/src/clock_hook.rs
++++ b/tools/window-probe/src/clock_hook.rs
+@@ -76,7 +76,7 @@ pub fn install(process: HANDLE, pid: u32, args: &[String]) -> Result<u32> {
+         args.iter().any(|v| v == "--test")
+             && args
+                 .windows(2)
+-                .any(|v| v[0] == "--identifier" && v[1].starts_with("dev.argus.taskmanager.test.")),
++                .any(|v| v[0] == "--identifier" && v[1].starts_with("com.f4ris.frotmanager.test.")),
+         "clock hook requires an isolated test child"
+     );
+     let path = std::fs::canonicalize(std::env::var("ARGUS_PROBE_CLOCK_DLL")?)?;
 diff --git a/tools/window-probe/steps/ai-access.json b/tools/window-probe/steps/ai-access.json
 index 69f5580..dd59262 100644
 --- a/tools/window-probe/steps/ai-access.json
