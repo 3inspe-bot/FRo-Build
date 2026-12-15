@@ -1,0 +1,506 @@
+<#
+  FRo Install, by F4RIS
+  =====================
+  Installs the FRo apps and puts them in place of the Windows programs they
+  replace. The apps are built on GitHub from each app's original source with
+  the FRo changes (https://github.com/3inspe-bot/FRo-Build), and this script
+  downloads the latest build:
+
+    FRo TManager  Task Manager           Ctrl+Shift+Esc, the taskbar menu, taskmgr
+    FRo Files     File Explorer windows  folders, Win+E, This PC, Open/Save, archives
+    FRo Photos    Photos                 default for pictures
+    FRo Notes     Notepad                default for text files, notepad.exe
+    FRo Player    Media Player           default for video and music, wmplayer.exe
+    FRo Mods      mods for Windows
+
+    powershell -ExecutionPolicy Bypass -File FRo-Install.ps1
+    ... -Apps Notes,Player     only these apps
+    ... -From C:\builds        use FRo-<App>.zip files from a folder instead of downloading
+
+  Needs internet (about 400 MB) unless -From is given. Log: C:\FRo\logs
+#>
+param(
+    [ValidateSet('TManager', 'Files', 'Photos', 'Notes', 'Player', 'Mods')]
+    [string[]]$Apps,
+    [string]$From,
+    [string]$Release = 'https://github.com/3inspe-bot/FRo-Build/releases/latest/download'
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$Here = $PSScriptRoot
+$Root = 'C:\FRo'
+$Logs = Join-Path $Root 'logs'
+$Bin  = Join-Path $Root 'bin'
+$Work = Join-Path $Root 'download'
+foreach ($d in $Logs, $Bin, $Work) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+Start-Transcript -Path (Join-Path $Logs ('install-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))) | Out-Null
+
+$Names = [ordered]@{ TManager = 'FRo TManager'; Files = 'FRo Files'; Photos = 'FRo Photos'; Notes = 'FRo Notes'; Player = 'FRo Player'; Mods = 'FRo Mods' }
+$ModsHome   = Join-Path $env:ProgramFiles 'FRo Mods'
+$ModsData   = Join-Path $env:ProgramData 'FRo Mods'
+$PhotosHome = Join-Path $env:ProgramFiles 'FRo Photos'
+$WebView2Online = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
+
+$ImageExts = '.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.bmp', '.dib', '.webp', '.tif', '.tiff', '.ico', '.heic', '.heif', '.avif', '.jxl', '.svg'
+$TextExts  = '.txt', '.log', '.ini', '.cfg', '.conf', '.md', '.markdown', '.json', '.xml', '.csv', '.yml', '.yaml', '.toml'
+$MediaExts = '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.webm', '.m4v', '.mpg', '.mpeg', '.ts', '.3gp', '.flv',
+             '.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wma'
+$ArchiveExts = '.zip', '.7z', '.rar', '.tar', '.tgz', '.txz', '.tzst', '.tbz2', '.tbz', '.gz', '.bz2', '.xz', '.zst'
+
+# Which apps: -Apps, else apps.txt written by the playbook, else all
+if (-not $Apps) {
+    $list = Join-Path $Here 'apps.txt'
+    if (Test-Path $list) { $Apps = @(Get-Content $list | ForEach-Object { $_.Trim() } | Where-Object { $Names.Contains($_) } | Select-Object -Unique) }
+    else { $Apps = @($Names.Keys) }
+}
+$Apps = @($Names.Keys | Where-Object { $Apps -contains $_ })   # fixed order
+
+# ------------------------------------------------------------------ helpers
+function Say([string]$m, [string]$c = 'Gray') { Write-Host $m -ForegroundColor $c }
+
+function Run([string]$Exe, [object[]]$A = @()) {
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & $Exe @A 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } | Out-Host }
+    finally { $ErrorActionPreference = $old }
+    if ($LASTEXITCODE -ne 0) { throw ("{0} failed with exit code {1}" -f (Split-Path $Exe -Leaf), $LASTEXITCODE) }
+}
+
+function Get-File([string]$Url, [string]$Dest) {
+    for ($i = 1; $i -le 4; $i++) {
+        & curl.exe -fsSL --retry 3 -o $Dest $Url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $Dest)) { return }
+        Start-Sleep -Seconds (5 * $i)
+    }
+    throw "Download failed: $Url"
+}
+
+# The app's build: FRo-<App>.zip from the latest release (or -From), unpacked
+function Get-Build([string]$App) {
+    $zip = Join-Path $Work "FRo-$App.zip"
+    if ($From) { Copy-Item (Join-Path $From "FRo-$App.zip") $zip -Force }
+    else { Get-File "$Release/FRo-$App.zip" $zip }
+    $dir = Join-Path $Work $App
+    if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    & tar.exe -xf $zip -C $dir 2>$null
+    if ($LASTEXITCODE -ne 0) { Expand-Archive -Path $zip -DestinationPath $dir -Force }
+    Remove-Item $zip -Force
+    return $dir
+}
+
+function Get-InstalledApp([string]$Pattern) {
+    $roots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+             'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+    foreach ($r in $roots) {
+        Get-ChildItem $r -ErrorAction SilentlyContinue | ForEach-Object {
+            $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+            if ($p.DisplayName -like $Pattern -or $_.PSChildName -like $Pattern) { [pscustomobject]@{ Key = $_.PSPath; Props = $p } }
+        }
+    }
+}
+
+# Apps & features: made by F4RIS, no links to other sites
+function Set-FRoUninstallEntry($Entry, [string]$Name) {
+    if (-not $Entry) { return }
+    Set-ItemProperty $Entry.Key 'DisplayName' $Name
+    Set-ItemProperty $Entry.Key 'Publisher' 'F4RIS'
+    foreach ($v in 'URLInfoAbout', 'URLUpdateInfo', 'HelpLink', 'HelpTelephone', 'Contact', 'Comments', 'Readme') {
+        Remove-ItemProperty $Entry.Key -Name $v -ErrorAction SilentlyContinue
+    }
+}
+
+function New-Shortcut([string]$Lnk, [string]$Target, [string]$Dir) {
+    $s = (New-Object -ComObject WScript.Shell).CreateShortcut($Lnk)
+    $s.TargetPath = $Target; $s.WorkingDirectory = $Dir; $s.IconLocation = "$Target,0"; $s.Save()
+}
+
+# Default apps: PS-SFTA (MIT) writes the per-user choice with its hash
+. (Join-Path $Here 'lib\SFTA.ps1')
+function Set-Default([string]$ProgId, [string[]]$Exts) {
+    foreach ($e in $Exts) {
+        try { Set-FTA $ProgId $e } catch { Say "      could not set $e : $($_.Exception.Message)" 'Yellow' }
+    }
+}
+
+# Defaults of an installed packaged app, read from what its manifest registered
+function Set-PackageDefaults([string]$PackageName, [string[]]$Exts) {
+    $pkg = Get-AppxPackage -Name $PackageName | Select-Object -First 1
+    if (-not $pkg) { throw "$PackageName is not installed" }
+    $base = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\$($pkg.PackageFullName)"
+    $fa = Get-ChildItem $base -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.PSPath 'Capabilities\FileAssociations' } |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $fa) { throw "no file associations registered for $PackageName" }
+    $map = Get-ItemProperty $fa
+    $n = 0
+    foreach ($e in $Exts) {
+        $prog = $map.$e
+        if ($prog) { Set-Default $prog @($e); $n++ }
+    }
+    Say "      default for $n file types"
+}
+
+# A package signed with the F4RIS certificate that came with it
+function Install-Package([string]$Dir) {
+    $cer = Join-Path $Dir 'F4RIS.cer'
+    if (Test-Path $cer) { Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null }
+    $pkg = Get-ChildItem $Dir -Recurse -Include *.msixbundle, *.appxbundle, *.msix, *.appx |
+        Where-Object { $_.DirectoryName -notmatch '\\Dependencies(\\|$)' } |
+        Sort-Object { if ($_.Extension -match 'bundle') { 0 } else { 1 } }, LastWriteTime -Descending | Select-Object -First 1
+    if (-not $pkg) { throw "no package in $Dir" }
+    $deps = @(Get-ChildItem $Dir -Recurse -Include *.appx, *.msix -ErrorAction SilentlyContinue |
+        Where-Object { $_.DirectoryName -match '\\Dependencies(\\x64)?$' } | ForEach-Object { $_.FullName })
+    $unlock = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+    New-Item -Path $unlock -Force | Out-Null
+    Set-ItemProperty -Path $unlock -Name 'AllowAllTrustedApps' -Value 1 -Type DWord
+    $add = @{ Path = $pkg.FullName; ForceApplicationShutdown = $true; ForceUpdateFromAnyVersion = $true }
+    if ($deps.Count) { $add.DependencyPath = $deps }
+    Add-AppxPackage @add
+    try {
+        $prov = @{ Online = $true; PackagePath = $pkg.FullName; SkipLicense = $true }
+        if ($deps.Count) { $prov.DependencyPackagePath = $deps }
+        Add-AppxProvisionedPackage @prov | Out-Null
+    } catch { Say "      (not provisioned for new users: $($_.Exception.Message))" 'Yellow' }
+    Say "      installed $($pkg.Name)"
+}
+
+Add-Type -Namespace FRo -Name Native -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool GetProcessTimes(IntPtr h, out long creation, out long exit, out long kernel, out long user);
+'@
+# The exact creation time FRo TManager checks (GetProcessTimes), not the rounded StartTime
+function Get-CreationTime([System.Diagnostics.Process]$P) {
+    $c = 0L; $e = 0L; $k = 0L; $u = 0L
+    if ([FRo.Native]::GetProcessTimes($P.Handle, [ref]$c, [ref]$e, [ref]$k, [ref]$u)) { return [uint64]$c }
+    return [uint64]$P.StartTime.ToFileTimeUtc()
+}
+
+$WebView2Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+function Test-WebView2 {
+    foreach ($k in "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$WebView2Guid", "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$WebView2Guid") {
+        $pv = (Get-ItemProperty $k -ErrorAction SilentlyContinue).pv
+        if (-not $pv -or $pv -eq '0.0.0.0') { continue }
+        foreach ($base in "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application", "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application") {
+            if (Test-Path (Join-Path $base "$pv\msedgewebview2.exe")) { return $true }
+        }
+    }
+    return $false
+}
+
+# FRo Photos and FRo Mods draw parts of their windows with WebView2; the playbook's Edge removal takes it away
+function Install-WebView2 {
+    if (Test-WebView2) { return }
+    $setup = Join-Path $Here 'webview2\MicrosoftEdgeWebview2Setup.exe'
+    if (-not (Test-Path $setup)) { $setup = Join-Path $Work 'MicrosoftEdgeWebview2Setup.exe'; Get-File $WebView2Online $setup }
+    # an entry left by the Edge removal (files gone) makes the installer think it is there
+    Remove-Item "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$WebView2Guid" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate' -Name 'IsEdgeStableUninstalled' -ErrorAction SilentlyContinue
+    $p = Start-Process $setup -ArgumentList '/silent /install' -Wait -PassThru
+    if (Test-WebView2) { Say '      WebView2 installed' }
+    else { throw "WebView2 setup exit code $($p.ExitCode), runtime still missing" }
+}
+
+# Top-level keys of a TOML file, written before its first [table] (keys after one would belong to it)
+function Set-TomlTop([string]$Path, [System.Collections.IDictionary]$Values) {
+    $lines = @(); if (Test-Path $Path) { $lines = @(Get-Content $Path -Encoding UTF8) }
+    $first = $lines.Count
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[') { $first = $i; break } }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($k in $Values.Keys) { $out.Add("$k = $($Values[$k])") }
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($i -lt $first -and @($Values.Keys | Where-Object { $line -match ('^\s*' + [regex]::Escape($_) + '\s*=') }).Count) { continue }
+        $out.Add($line)
+    }
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path -Parent) | Out-Null
+    [IO.File]::WriteAllLines($Path, $out, (New-Object Text.UTF8Encoding $false))
+}
+
+# FRo Redirect (lib\FRo-Redirect.cs), built with the C# compiler of the .NET Framework that every Windows has
+function Get-Redirect {
+    $exe = Join-Path $Bin 'FRo-Redirect.exe'
+    $src = Join-Path $Here 'lib\FRo-Redirect.cs'
+    if ((Test-Path $exe) -and (Get-Item $exe).LastWriteTime -ge (Get-Item $src).LastWriteTime) { return $exe }
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+    if (-not (Test-Path $csc)) { throw 'the .NET Framework C# compiler is missing' }
+    Run $csc @('/nologo', '/target:winexe', '/optimize+', "/out:$exe", $src)
+    return $exe
+}
+
+# Windows starts FRo Redirect in place of a Windows program (Image File Execution Options),
+# which opens the FRo app: Start menu, Run, links and other programs that start that program
+function Set-Redirect([string]$Image, [string]$Mode, [string]$Target) {
+    $exe = Get-Redirect
+    $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$Image"
+    New-Item -Path $key -Force | Out-Null
+    Set-ItemProperty $key 'Debugger' "`"$exe`" $Mode $Target"
+    Say "      $Image opens $Target"
+}
+
+# --------------------------------------------------------------------- apps
+$Install = @{}
+
+$Install.TManager = {
+    $b = Get-Build 'TManager'
+    $setup = Join-Path $b 'FRoTManager-setup.exe'
+    Get-Process FRoTManager -ErrorAction SilentlyContinue | Stop-Process -Force
+    $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+
+    $exe = $null
+    foreach ($a in @(Get-InstalledApp '*FRo TManager*')) {
+        $cands = @($a.Props.InstallLocation)
+        if ($a.Props.UninstallString) { $cands += Split-Path (($a.Props.UninstallString -split '"' | Where-Object { $_ -match '\.exe' } | Select-Object -First 1)) -Parent }
+        foreach ($c in $cands) {
+            if ($c -and (Test-Path (Join-Path $c.Trim('"') 'FRoTManager.exe'))) { $exe = Join-Path $c.Trim('"') 'FRoTManager.exe'; break }
+        }
+        if ($exe) { break }
+    }
+    if (-not $exe) { $exe = Get-ChildItem $env:ProgramFiles, $env:LOCALAPPDATA -Filter FRoTManager.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName }
+    if (-not $exe) { throw 'FRoTManager.exe not found after install' }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe'
+
+    # 1) its service: Task Manager may be replaced only once the service has recorded who owns it
+    $p = Start-Process $exe -ArgumentList @('--argus-service-manage', 'install', $sid) -Wait -PassThru
+    Say "      service install exit $($p.ExitCode)" 'DarkGray'
+    # 2) the switch of its Settings page (Replace Task Manager), asked for by a running FRo TManager of this user
+    if (-not (Get-ItemProperty $ifeo -ErrorAction SilentlyContinue).Debugger) {
+        $ui = Start-Process $exe -PassThru
+        Start-Sleep -Seconds 6
+        $created = Get-CreationTime $ui
+        $p = Start-Process $exe -ArgumentList @('--argus-taskmgr-manage', 'enable', $sid, "$($ui.Id)", "$created") -Wait -PassThru
+        Say "      Task Manager switch exit $($p.ExitCode)" 'DarkGray'
+    }
+    # 3) else Windows starts FRoTManager.exe in place of taskmgr.exe directly
+    if (-not (Get-ItemProperty $ifeo -ErrorAction SilentlyContinue).Debugger) {
+        New-Item -Path $ifeo -Force | Out-Null
+        Set-ItemProperty $ifeo 'Debugger' "`"$exe`""
+    }
+    Get-Process Taskmgr, FRoTManager -ErrorAction SilentlyContinue | Stop-Process -Force
+    foreach ($a in @(Get-InstalledApp '*FRo TManager*')) { Set-FRoUninstallEntry $a 'FRo TManager' }
+    Say '      Task Manager is FRo TManager (Ctrl+Shift+Esc)' 'Green'
+}
+
+$Install.Files = {
+    $b = Get-Build 'Files'
+    # install.ps1 of FRo Files: for you, Start menu + Desktop, and the file manager (folders, Win+E, This PC, Recycle Bin)
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $b 'install.ps1') -NoBuild -Desktop -Default
+    if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed ($LASTEXITCODE)" }
+    $dest = Join-Path $env:LOCALAPPDATA 'Programs\FRo Files'
+    $app = Join-Path $dest 'FRoFiles.exe'
+    if (-not (Test-Path $app)) { throw "FRoFiles.exe is not in $dest" }
+    Get-Process FRoFiles -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Milliseconds 500
+
+    # Quick setup, already answered: all black, Explorer windows open in FRo Files, the Dock
+    # takes the taskbar's place, it waits in the background
+    Set-TomlTop (Join-Path $env:APPDATA 'FRo Files\settings.toml') ([ordered]@{
+        theme                  = '"black"'
+        catch_explorer_windows = 'true'
+        dock_enabled           = 'true'
+        run_in_background      = 'true'
+        quick_setup_closed     = 'true'
+        quick_setup_clicked    = '["archives"]'
+    })
+
+    # Open / Save windows of other programs: the dialog DLL in its own folder (as the app keeps it), readable by packaged apps
+    $dll = Join-Path $dest 'frofiles_dialog.dll'
+    if (Test-Path $dll) {
+        $dlgDir = Join-Path $env:LOCALAPPDATA 'FRo Files\dialog\fro'
+        New-Item -ItemType Directory -Force -Path $dlgDir | Out-Null
+        Copy-Item $dll $dlgDir -Force
+        & icacls.exe $dlgDir /grant '*S-1-15-2-1:(OI)(CI)RX' /grant '*S-1-15-2-2:(OI)(CI)RX' | Out-Null
+        [IO.File]::WriteAllText((Join-Path $dlgDir 'frofiles-exe.txt'), $app)
+        $dlgDll = Join-Path $dlgDir 'frofiles_dialog.dll'
+        foreach ($c in '{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}', '{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}') {
+            $k = "HKCU:\Software\Classes\CLSID\$c\InprocServer32"
+            New-Item -Path $k -Force | Out-Null
+            Set-ItemProperty $k '(default)' $dlgDll
+            Set-ItemProperty $k 'ThreadingModel' 'Apartment'
+        }
+    }
+
+    # Archives open in FRo Files
+    $cls = 'HKCU:\Software\Classes'
+    $prog = 'FRoFiles.Archive'
+    New-Item -Path "$cls\$prog\shell\open\command" -Force | Out-Null
+    Set-ItemProperty "$cls\$prog" '(default)' 'Compressed archive'
+    New-Item -Path "$cls\$prog\DefaultIcon" -Force | Out-Null
+    Set-ItemProperty "$cls\$prog\DefaultIcon" '(default)' '%SystemRoot%\system32\zipfldr.dll'
+    Set-ItemProperty "$cls\$prog\shell\open\command" '(default)' "`"$app`" `"%1`""
+    New-Item -Path "$cls\$prog\Application" -Force | Out-Null
+    Set-ItemProperty "$cls\$prog\Application" 'ApplicationName' 'FRo Files'
+    Set-ItemProperty "$cls\$prog\Application" 'ApplicationIcon' "`"$app`",0"
+    Set-ItemProperty "$cls\$prog\Application" 'ApplicationCompany' 'F4RIS'
+    $caps = 'HKCU:\Software\FRo Files\Capabilities'
+    New-Item -Path "$caps\FileAssociations" -Force | Out-Null
+    Set-ItemProperty $caps 'ApplicationName' 'FRo Files'
+    Set-ItemProperty $caps 'ApplicationDescription' 'FRo Files'
+    New-Item -Path 'HKCU:\Software\RegisteredApplications' -Force | Out-Null
+    Set-ItemProperty 'HKCU:\Software\RegisteredApplications' 'FRoFiles' 'Software\FRo Files\Capabilities'
+    foreach ($e in $ArchiveExts) {
+        New-Item -Path "$cls\$e\OpenWithProgids" -Force | Out-Null
+        New-ItemProperty -Path "$cls\$e\OpenWithProgids" -Name $prog -Value '' -PropertyType String -Force | Out-Null
+        Set-ItemProperty "$caps\FileAssociations" $e $prog
+    }
+    Set-Default $prog $ArchiveExts
+
+    # Starts with Windows, in the background
+    $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    New-Item -Path $run -Force | Out-Null
+    Set-ItemProperty $run 'FRo Files' "`"$app`" --background"
+    Set-ItemProperty $run 'FRo Look' "`"$(Join-Path $dest 'FRoLook.exe')`" --background"
+    Start-Process $app -ArgumentList '--background'
+    Say '      FRo Files: folders, Win+E, Explorer windows, Open/Save, archives, Dock, starts with Windows' 'Green'
+}
+
+$Install.Photos = {
+    try { Install-WebView2 } catch { Say "      [WebView2] $($_.Exception.Message)" 'Yellow' }
+    $pub = Get-Build 'Photos'
+    $dest = $PhotosHome
+    Get-Process FRoPhotos -ErrorAction SilentlyContinue | Stop-Process -Force
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    & robocopy.exe $pub $dest /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copy failed ($LASTEXITCODE)" }
+    $exe = Join-Path $dest 'FRoPhotos.exe'
+    if (-not (Test-Path $exe)) { throw 'FRoPhotos.exe is missing from the build' }
+    New-Shortcut (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Photos.lnk') $exe $dest
+    New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'FRo Photos.lnk') $exe $dest
+
+    # Settings > Apps entry
+    $un = Join-Path $dest 'Uninstall-FRo.ps1'
+    Copy-Item (Join-Path $Here 'Uninstall-FRo.ps1') $un -Force
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FRo.Photos'
+    New-Item -Path $key -Force | Out-Null
+    Set-ItemProperty $key DisplayName 'FRo Photos'; Set-ItemProperty $key Publisher 'F4RIS'
+    Set-ItemProperty $key DisplayIcon "$exe,0"; Set-ItemProperty $key InstallLocation $dest
+    Set-ItemProperty $key UninstallString "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$un`" -App Photos"
+    $ver = (Get-Item $exe).VersionInfo.ProductVersion; if ($ver) { Set-ItemProperty $key DisplayVersion $ver }
+
+    # Registered as a photo viewer (Default apps), then made the default
+    $cls = 'HKLM:\SOFTWARE\Classes'
+    $cap = 'HKLM:\SOFTWARE\FRoPhotos\Capabilities'
+    New-Item -Path "$cap\FileAssociations" -Force | Out-Null
+    Set-ItemProperty $cap ApplicationName 'FRo Photos'; Set-ItemProperty $cap ApplicationDescription 'FRo Photos image viewer'
+    New-Item -Path 'HKLM:\SOFTWARE\RegisteredApplications' -Force | Out-Null
+    Set-ItemProperty 'HKLM:\SOFTWARE\RegisteredApplications' 'FRoPhotos' 'SOFTWARE\FRoPhotos\Capabilities'
+    foreach ($e in $ImageExts) {
+        $prog = 'FRoPhotos.AssocFile.' + $e.TrimStart('.').ToUpperInvariant()
+        $icon = Join-Path $dest ('_ext_icons\' + $e.TrimStart('.').ToUpperInvariant() + '.ico')
+        if (-not (Test-Path $icon)) { $icon = "$exe,0" }
+        New-Item -Path "$cls\$prog\shell\open\command" -Force | Out-Null
+        Set-ItemProperty "$cls\$prog" '(default)' ($e.TrimStart('.').ToUpperInvariant() + ' image')
+        Set-ItemProperty "$cls\$prog" 'FriendlyAppName' 'FRo Photos'
+        New-Item -Path "$cls\$prog\DefaultIcon" -Force | Out-Null
+        Set-ItemProperty "$cls\$prog\DefaultIcon" '(default)' $icon
+        Set-ItemProperty "$cls\$prog\shell\open\command" '(default)' "`"$exe`" `"%1`""
+        New-Item -Path "$cls\$e\OpenWithProgids" -Force | Out-Null
+        New-ItemProperty -Path "$cls\$e\OpenWithProgids" -Name $prog -Value '' -PropertyType String -Force | Out-Null
+        Set-ItemProperty "$cap\FileAssociations" $e $prog
+        Set-Default $prog @($e)
+    }
+    Say '      FRo Photos is the default for pictures' 'Green'
+}
+
+$Install.Notes = {
+    Install-Package (Get-Build 'Notes')
+    Set-PackageDefaults 'FRo.Notes' $TextExts
+    # notepad.exe (Start, Run, links, other programs) opens FRo Notes
+    Set-Redirect 'notepad.exe' 'exe' 'FRoNotes.exe'
+    Say '      FRo Notes is the default for text files' 'Green'
+}
+
+$Install.Player = {
+    Install-Package (Get-Build 'Player')
+    # Media Player out, FRo Player in
+    Get-AppxPackage -AllUsers 'Microsoft.ZuneMusic*' -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
+    Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like 'Microsoft.ZuneMusic*' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null
+    Set-PackageDefaults 'FRo.Player' $MediaExts
+    # the old Windows Media Player (wmplayer.exe) opens its files in FRo Player
+    $pkg = Get-AppxPackage -Name 'FRo.Player' | Select-Object -First 1
+    $appId = ($pkg | Get-AppxPackageManifest).Package.Applications.Application | Select-Object -First 1 -ExpandProperty Id
+    Set-Redirect 'wmplayer.exe' 'open' "$($pkg.PackageFamilyName)!$appId"
+    Say '      FRo Player is the default for video and music' 'Green'
+}
+
+$Install.Mods = {
+    try { Install-WebView2 } catch { Say "      [WebView2] $($_.Exception.Message)" 'Yellow' }
+    $L = Get-Build 'Mods'
+    $ver = (Get-Content (Join-Path $L 'version.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)
+    Remove-Item (Join-Path $L 'version.txt') -ErrorAction SilentlyContinue
+    $exe = Join-Path $ModsHome 'FRoMods.exe'
+
+    # stop a running copy, then the FRo Mods folder as it was built
+    if (Test-Path $exe) { & $exe -exit -wait 2>$null }
+    Stop-Service -Name 'FRoMods' -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    Get-Process FRoMods, FRoMods-UI -ErrorAction SilentlyContinue | Stop-Process -Force
+    New-Item -ItemType Directory -Force -Path $ModsHome, $ModsData | Out-Null
+    & robocopy.exe $L $ModsHome /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copy failed ($LASTEXITCODE)" }
+    if (-not (Test-Path $exe)) { throw 'FRoMods.exe is missing from the build' }
+
+    $reg = 'HKLM:\SOFTWARE\FRo Mods'
+    New-Item -Path "$reg\Settings", "$reg\Engine" -Force | Out-Null
+    # no update check: an official update would put the original program back
+    Set-ItemProperty "$reg\Settings" 'DisableUpdateCheck' 1 -Type DWord
+
+    # its service, named FRoMods as the program expects (it runs as LocalSystem and starts with Windows)
+    $svcCmd = "`"$exe`" -service"
+    if (-not (Get-Service FRoMods -ErrorAction SilentlyContinue)) {
+        New-Service -Name 'FRoMods' -BinaryPathName $svcCmd -DisplayName 'FRo Mods' -StartupType Automatic `
+            -Description 'Applies the mods of FRo Mods to programs.' | Out-Null
+    } else {
+        Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\FRoMods' 'ImagePath' $svcCmd
+        Set-Service -Name 'FRoMods' -StartupType Automatic -DisplayName 'FRo Mods'
+    }
+    & sc.exe failure FRoMods reset= 86400 actions= restart/5000/restart/5000//0 | Out-Null
+    Start-Service -Name 'FRoMods'
+
+    # Settings > Apps entry
+    $un = Join-Path $ModsHome 'Uninstall-FRo.ps1'
+    Copy-Item (Join-Path $Here 'Uninstall-FRo.ps1') $un -Force
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FRo.Mods'
+    New-Item -Path $key -Force | Out-Null
+    Set-ItemProperty $key DisplayName 'FRo Mods'; Set-ItemProperty $key Publisher 'F4RIS'
+    Set-ItemProperty $key DisplayIcon "$exe,0"; Set-ItemProperty $key InstallLocation $ModsHome
+    if ($ver) { Set-ItemProperty $key DisplayVersion $ver }
+    Set-ItemProperty $key UninstallString "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$un`" -App Mods"
+
+    New-Shortcut (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Mods.lnk') $exe $ModsHome
+    New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'FRo Mods.lnk') $exe $ModsHome
+    Start-Process $exe -ArgumentList '-tray-only'
+    Say "      FRo Mods installed in $ModsHome" 'Green'
+}
+
+# --------------------------------------------------------------------- main
+Say "FRo Install, by F4RIS: $(($Apps | ForEach-Object { $Names[$_] }) -join ', ')" 'White'
+$failed = @()
+foreach ($app in $Apps) {
+    Say "  $($Names[$app])..." 'White'
+    try { & $Install[$app] }
+    catch { $failed += $app; Say "    [failed] $($Names[$app]): $($_.Exception.Message)" 'Red' }
+}
+Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
+
+if ($failed.Count) {
+    # what did not install (no internet, for example) is tried again at the next sign-in
+    Set-Content -Path (Join-Path $Here 'apps.txt') -Value $failed
+    $user = "$env:USERDOMAIN\$env:USERNAME"
+    $cmd = "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Here 'FRo-Install.ps1')`""
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $cmd
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $trigger.Delay = 'PT30S'
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName 'FRo Install' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    Say "  Not installed: $(($failed | ForEach-Object { $Names[$_] }) -join ', '). Tried again at the next sign-in." 'Yellow'
+} else {
+    Unregister-ScheduledTask -TaskName 'FRo Install' -Confirm:$false -ErrorAction SilentlyContinue
+    Say '  All FRo apps are installed.' 'Green'
+}
+Stop-Transcript | Out-Null

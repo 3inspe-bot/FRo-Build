@@ -1,0 +1,103 @@
+# Builds the six FRo apps from their original source with the FRo patches, then
+# publishes them as one release (FRo-<App>.zip each), which the F4RIS playbook
+# installs from: https://github.com/3inspe-bot/FRo-Build/releases/latest
+name: Build FRo apps
+
+on:
+  push:
+    branches: [main]
+    paths: ['patches/**', 'build/**', 'installer/**', '.github/workflows/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.app }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: TManager, runner: windows-latest }
+          - { app: Files,    runner: windows-latest }
+          - { app: Photos,   runner: windows-latest }
+          - { app: Notes,    runner: windows-2022 }
+          - { app: Player,   runner: windows-latest }
+          - { app: Mods,     runner: windows-2022 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - if: matrix.app == 'TManager' || matrix.app == 'Mods'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+
+      - if: matrix.app == 'Photos' || matrix.app == 'Player'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+          dotnet-quality: 'preview'
+
+      - if: matrix.app == 'TManager' || matrix.app == 'Files' || matrix.app == 'Mods'
+        name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - if: matrix.app == 'Notes' || matrix.app == 'Mods'
+        uses: NuGet/setup-nuget@v2
+
+      - name: Build
+        run: ./build/FRo-Build.ps1 -App ${{ matrix.app }} -Out out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FRo-${{ matrix.app }}
+          path: out/${{ matrix.app }}
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Zip each app
+        run: |
+          mkdir -p dist
+          for d in artifacts/FRo-*; do
+            name=$(basename "$d")
+            (cd "$d" && zip -q -r -X "$GITHUB_WORKSPACE/dist/$name.zip" .)
+          done
+          cp -r installer dist-installer
+          (cd dist-installer && zip -q -r -X "$GITHUB_WORKSPACE/dist/FRo-Installer.zip" .)
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          ls -la dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" dist/* \
+            --title "FRo apps, build ${GITHUB_RUN_NUMBER}" \
+            --notes "Built from the original source of each app with the FRo patches in this repository (commit ${GITHUB_SHA}). Each app keeps its own license: Argus AGPL-3.0, rustyfiles MIT, ImageGlass GPL-3.0, Notepads MIT, Screenbox GPL-3.0, Windhawk GPL-3.0. The source of these builds is the upstream commit named in build/FRo-Build.ps1 plus the patch in patches/." \
+            --latest
