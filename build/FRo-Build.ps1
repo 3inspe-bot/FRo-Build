@@ -240,7 +240,7 @@ switch ($App) {
         }
         $wsrc = Join-Path $dir 'src\windhawk'
         $built = @{
-            App   = Join-Path $wsrc 'x64\Release\FRoMods.exe'
+            App   = Join-Path $wsrc 'Release\FRoMods.exe'
             Ui    = Join-Path $core 'target\release\windhawk-ui.exe'
             Cli   = Join-Path $core 'target\release\windhawk-cli.exe'
             Core  = Join-Path $core 'target\release\windhawk_core.dll'
@@ -266,6 +266,8 @@ switch ($App) {
         Copy-Item $built.Cli  (Join-Path $L 'FRoMods-CLI.exe')
         Copy-Item $built.Core (Join-Path $L 'FRoMods-Core.dll')
         Copy-Item (Join-Path $up 'Compiler') (Join-Path $L 'Compiler') -Recurse
+        # the mod editor (creating and changing mods), as the official installer has it
+        if (Test-Path (Join-Path $up 'UI')) { Copy-Item (Join-Path $up 'UI') (Join-Path $L 'UI') -Recurse }
 
         # The mod hosts: FRo names, and their texts say FRo Mods
         $hostEdits = @(
