@@ -5,7 +5,7 @@ The FRo apps by F4RIS, built on GitHub from the original source of each app with
 | FRo app | Replaces in Windows | Built from | License |
 |---|---|---|---|
 | FRo TManager | Task Manager (Ctrl+Shift+Esc) | [Ray-lea/argus](https://github.com/Ray-lea/argus) | AGPL-3.0 |
-| FRo Files, FRo Look | File Explorer windows, Open/Save, archives | [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) | MIT |
+| FRo Files, FRo Look | File Explorer windows, Open/Save, archives; screen snip (Win+Shift+S); Settings → Apps and cleanup (remove apps, clean temporary files) | [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) | MIT |
 | FRo Photos | Photos | [d2phap/imageglass](https://github.com/d2phap/imageglass) | GPL-3.0 |
 | FRo Notes | Notepad | [0x7c13/notepads](https://github.com/0x7c13/notepads) | MIT |
 | FRo Player | Media Player | [huynhsontung/screenbox](https://github.com/huynhsontung/screenbox) | GPL-3.0 |

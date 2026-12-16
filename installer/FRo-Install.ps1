@@ -297,7 +297,7 @@ $Install.Files = {
     Start-Sleep -Milliseconds 500
 
     # Quick setup, already answered: all black, Explorer windows open in FRo Files, the Dock
-    # takes the taskbar's place, it waits in the background
+    # takes the taskbar's place, it waits in the background, Win+Shift+S opens its screen snip
     Set-TomlTop (Join-Path $env:APPDATA 'FRo Files\settings.toml') ([ordered]@{
         theme                  = '"black"'
         catch_explorer_windows = 'true'
@@ -305,6 +305,7 @@ $Install.Files = {
         run_in_background      = 'true'
         quick_setup_closed     = 'true'
         quick_setup_clicked    = '["archives"]'
+        snip_win_shift_s       = 'true'
     })
 
     # Open / Save windows of other programs: the dialog DLL in its own folder (as the app keeps it), readable by packaged apps
