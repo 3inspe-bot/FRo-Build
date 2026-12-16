@@ -10,6 +10,7 @@ and puts them in place of the Windows programs they replace:
   FRo Notes     text files, notepad.exe
   FRo Player    video and music, wmplayer.exe
   FRo Mods      mods for Windows
+  FRo Start     the Start menu (a mod of FRo Mods; look and theme in its settings there)
 
 Run as administrator:
 

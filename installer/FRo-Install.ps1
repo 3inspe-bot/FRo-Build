@@ -299,6 +299,30 @@ function Set-TaskbarMod {
     Say '      taskbar: black (Windows 11 Taskbar Styler)' 'Green'
 }
 
+# FRo Start (mods\fro-start.wh.cpp): the Start menu of FRo, a mod of FRo Mods in a process of its own.
+# Compiled here by FRo Mods' compiler and stored as local@fro-start; its look and theme are its settings
+# in FRo Mods. Installed again each time, so that a newer FRo Start replaces the older; the settings the
+# user gave it stay. It is turned on only where Windows' own Start menu was removed (the playbook's
+# option), so that two Start menus never open at once; elsewhere it waits, off, in FRo Mods
+function Set-StartMod {
+    $src = Join-Path $Here 'mods\fro-start.wh.cpp'
+    if (-not (Test-Path $src)) { throw 'mods\fro-start.wh.cpp is missing' }
+    $cli = Join-Path $ModsHome 'FRoMods-CLI.exe'
+    if (-not (Test-Path $cli)) { throw 'FRoMods-CLI.exe is missing from the build' }
+    $key = 'HKLM:\SOFTWARE\FRo Mods\Engine\Mods\local@fro-start'
+    $winStart = @(Get-AppxPackage -AllUsers -Name 'Microsoft.Windows.StartMenuExperienceHost' -ErrorAction SilentlyContinue).Count -gt 0
+    $a = @('--quiet', 'mod', 'install', '--file', $src)
+    if (Test-Path $key) {
+        # an earlier install: keep it on or off as the user left it
+        if ((Get-ItemProperty $key -ErrorAction SilentlyContinue).Disabled -eq 1) { $a += '--disabled' }
+    } elseif ($winStart) {
+        $a += '--disabled'
+    }
+    Run $cli $a
+    if ($a -contains '--disabled') { Say '      FRo Start: installed, off (Windows Start menu is still there); turn it on in FRo Mods' 'Green' }
+    else { Say '      FRo Start: on (Start button, Windows key, Win+S)' 'Green' }
+}
+
 # --------------------------------------------------------------------- apps
 $Install = @{}
 
@@ -583,6 +607,8 @@ $Install.Mods = {
     if ([Environment]::OSVersion.Version.Build -ge 22000) {
         try { Set-TaskbarMod } catch { Say "      [taskbar] $($_.Exception.Message)" 'Yellow' }
     }
+    # FRo Start, the Start menu of FRo
+    try { Set-StartMod } catch { Say "      [FRo Start] $($_.Exception.Message)" 'Yellow' }
     Start-Process $exe -ArgumentList '-tray-only'
     Say "      FRo Mods installed in $ModsHome" 'Green'
 }
