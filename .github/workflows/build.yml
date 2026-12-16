@@ -132,7 +132,7 @@ jobs:
             if [ -n "$FRO_LATEST" ]; then what="the newest code of each original app"; else what="the tested commits of each original app (commit ${GITHUB_SHA})"; fi
             echo "Test build: $what with the FRo changes. Users do not get it until it is published (Actions > Publish FRo test build > Run workflow)."
             echo
-            cat artifacts/report-*/*.md 2>/dev/null
+            cat artifacts/report-*/*.md 2>/dev/null || true
           } > notes.md
           gh release create "$tag" dist/* --prerelease --latest=false \
             --title "FRo apps, test build ${GITHUB_RUN_NUMBER}" --notes-file notes.md
