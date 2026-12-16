@@ -317,19 +317,31 @@ function Repair-ModImports([string]$Dir) {
 }
 
 # The black Windows taskbar: Windows 11 Taskbar Styler, installed with FRoMods-CLI and set up
-function Set-TaskbarMod {
-    $id = 'windows-11-taskbar-styler'
-    if (Test-Path "HKLM:\SOFTWARE\FRo Mods\Engine\Mods\$id") { Say '      taskbar mod already set up'; return }
+# The mods of FRo and their settings, F4RIS' own (mods\fro-mods.json, exported from FRo Mods):
+# FRo Mods' "data import" installs each mod at the version written there and gives it those
+# settings, with FRo Mods' own settings. Done once per version of the file, so what the user
+# changes later in FRo Mods stays as they left it when this runs again.
+function Set-ModsProfile {
+    $file = Join-Path $Here 'mods\fro-mods.json'
+    if (-not (Test-Path $file)) { Say '      no mods\fro-mods.json' 'Yellow'; return }
+    $hash = (Get-FileHash $file -Algorithm SHA256).Hash
+    $mark = 'HKLM:\SOFTWARE\FRo'
+    if ((Get-ItemProperty $mark -ErrorAction SilentlyContinue).ModsProfile -eq $hash) { Say '      mods already set up'; return }
     $cli = Join-Path $ModsHome 'FRoMods-CLI.exe'
     if (-not (Test-Path $cli)) { throw 'FRoMods-CLI.exe is missing from the build' }
-    Run $cli @('--quiet', 'mod', 'install', $id)
-    $bar = 'Taskbar.TaskbarFrame > Grid#RootGrid > Taskbar.TaskbarBackground > Grid > Rectangle#BackgroundFill'
-    $flyout = 'Taskbar.TaskbarBackground#HoverFlyoutBackgroundControl > Grid > Rectangle#BackgroundFill'
-    Run $cli @('--quiet', 'mod', 'settings', 'set', $id,
-        "controlStyles[0].target=$bar", 'controlStyles[0].styles[0]=Fill=Black',
-        "controlStyles[1].target=$flyout", 'controlStyles[1].styles[0]=Fill=Black',
-        'controlStyles[2].target=Rectangle#BackgroundStroke', 'controlStyles[2].styles[0]=Visibility=Collapsed')
-    Say '      taskbar: black (Windows 11 Taskbar Styler)' 'Green'
+    $import = @('--yes', '--quiet', 'data', 'import', $file, '--confirm-app-restart')
+    & $cli @import
+    if ($LASTEXITCODE -ne 0) {
+        # a mod with no ready-made build in the repository is compiled here: the compiler, then again
+        Say "      some mods need compiling (exit $LASTEXITCODE): adding the compiler" 'DarkGray'
+        Install-ModsCompiler
+        & $cli @import
+        if ($LASTEXITCODE -ne 0) { throw "data import failed (exit $LASTEXITCODE)" }
+    }
+    New-Item -Path $mark -Force | Out-Null
+    Set-ItemProperty $mark 'ModsProfile' $hash
+    $n = @((Get-Content $file -Raw | ConvertFrom-Json).mods).Count
+    Say "      $n mods with their settings (mods\fro-mods.json)" 'Green'
 }
 
 # FRo Start (mods\fro-start.wh.cpp): the Start menu of FRo, a mod of FRo Mods in a process of its own.
@@ -718,11 +730,9 @@ $Install.Mods = {
     # Mods that an earlier FRo Mods downloaded still name the engine windhawk.dll and never loaded
     Repair-ModImports (Join-Path $ModsData 'Engine\Mods')
 
-    # The Windows taskbar, black, from FRo Mods (Windows 11 Taskbar Styler from the mods
-    # repository): black bar and hover flyouts, no line on top. Set up once: what the user
-    # changes later in FRo Mods stays as they left it when this runs again
+    # F4RIS' mods and settings: taskbar, Start menu, Explorer, menus, Settings, translucent windows
     if ([Environment]::OSVersion.Version.Build -ge 22000) {
-        try { Set-TaskbarMod } catch { Say "      [taskbar] $($_.Exception.Message)" 'Yellow' }
+        try { Set-ModsProfile } catch { Say "      [mods] $($_.Exception.Message)" 'Yellow' }
     }
     # FRo Start, the Start menu of FRo
     try { Set-StartMod } catch { Say "      [FRo Start] $($_.Exception.Message)" 'Yellow' }
