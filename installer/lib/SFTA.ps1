@@ -266,7 +266,13 @@ function Set-FTA {
 
   function local:Get-UserSid {
     [OutputType([string])]
-    $userSid = ((New-Object System.Security.Principal.NTAccount([Environment]::UserName)).Translate([System.Security.Principal.SecurityIdentifier]).value).ToLower()
+    # FRo: the playbook runs this as SYSTEM; the hash is of the signed-in user's SID, whose choices these are
+    $userName = [Environment]::UserName
+    if ([System.Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) {
+      $console = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
+      if ($console) { $userName = $console }
+    }
+    $userSid = ((New-Object System.Security.Principal.NTAccount($userName)).Translate([System.Security.Principal.SecurityIdentifier]).value).ToLower()
     Write-Output $userSid
   }
   function local:Get-UserSidDomain {

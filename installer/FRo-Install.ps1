@@ -117,12 +117,45 @@ function New-Shortcut([string]$Lnk, [string]$Target, [string]$Dir) {
     $s.TargetPath = $Target; $s.WorkingDirectory = $Dir; $s.IconLocation = "$Target,0"; $s.Save()
 }
 
-# Default apps: PS-SFTA (MIT) writes the per-user choice with its hash
+# Default apps, two ways. PS-SFTA (MIT) writes the per-user choice with its hash, at once; newer Windows
+# (UserChoiceLatest) no longer takes that hash and asks which app to use instead. So each default is also
+# written to C:\FRo\DefaultApps.xml, Windows' own default associations file, which Group Policy has
+# Windows apply at every sign-in, writing the choice itself
 . (Join-Path $Here 'lib\SFTA.ps1')
+$DefaultApps = [ordered]@{}
+$DefaultAppsXml = Join-Path $Root 'DefaultApps.xml'
 function Set-Default([string]$ProgId, [string[]]$Exts) {
     foreach ($e in $Exts) {
+        $DefaultApps[$e] = $ProgId
         try { Set-FTA $ProgId $e } catch { Say "      could not set $e : $($_.Exception.Message)" 'Yellow' }
     }
+}
+
+function Save-DefaultApps {
+    if (-not $DefaultApps.Count) { return }
+    # what an earlier run set (other apps) stays
+    $all = [ordered]@{}
+    if (Test-Path $DefaultAppsXml) {
+        try {
+            foreach ($n in ([xml](Get-Content $DefaultAppsXml -Raw)).DefaultAssociations.Association) { $all[$n.Identifier] = $n.ProgId }
+        } catch { }
+    }
+    foreach ($k in $DefaultApps.Keys) { $all[$k] = $DefaultApps[$k] }
+    $x = New-Object System.Text.StringBuilder
+    [void]$x.AppendLine('<?xml version="1.0" encoding="UTF-8"?>')
+    [void]$x.AppendLine('<DefaultAssociations>')
+    foreach ($k in $all.Keys) {
+        $id = [Security.SecurityElement]::Escape($k); $pg = [Security.SecurityElement]::Escape($all[$k])
+        [void]$x.AppendLine("  <Association Identifier=`"$id`" ProgId=`"$pg`" ApplicationName=`"FRo`" />")
+    }
+    [void]$x.AppendLine('</DefaultAssociations>')
+    [IO.File]::WriteAllText($DefaultAppsXml, $x.ToString(), (New-Object Text.UTF8Encoding($false)))
+    $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
+    New-Item -Path $pol -Force | Out-Null
+    Set-ItemProperty $pol 'DefaultAssociationsConfiguration' $DefaultAppsXml
+    # and for users who sign in for the first time
+    & dism.exe /Online /Import-DefaultAppAssociations:"$DefaultAppsXml" /Quiet /NoRestart | Out-Null
+    Say "  Default apps: $($all.Count) file types, applied by Windows at every sign-in" 'Green'
 }
 
 # Defaults of an installed packaged app, read from what its manifest registered
@@ -305,6 +338,38 @@ function Set-TaskbarMod {
 # user gave it stay.
 $StartModKey = 'HKLM:\SOFTWARE\FRo Mods\Engine\Mods\local@fro-start'
 
+# FRo Mods compiles mods (FRo Start, and the user's own) with LLVM MinGW, which its installer, like the
+# official one, does not carry: Compiler\ has only FRo Mods' own part of it. The official LLVM MinGW
+# release (Apache-2.0 with LLVM exception) of the version FRo Mods is built for is added beside that part,
+# which stays as it is. Python, LLDB and the 32-bit ARM target, which FRo Mods never uses, are left out
+$LlvmMingw = @{
+    Url    = 'https://github.com/mstorsjo/llvm-mingw/releases/download/20250417/llvm-mingw-20250417-msvcrt-x86_64.zip'
+    Sha256 = '3ebf0e9bdaefe98d24c80eee7ea64824a9a9f93a89843eee97c0d40624acb511'
+    Root   = 'llvm-mingw-20250417-msvcrt-x86_64'
+}
+function Install-ModsCompiler {
+    $dest = Join-Path $ModsHome 'Compiler'
+    if (Test-Path (Join-Path $dest 'bin\clang++.exe')) { return }
+    Say '      the compiler for FRo Mods (LLVM MinGW, about 150 MB)...' 'DarkGray'
+    $zip = Join-Path $Work 'llvm-mingw.zip'
+    if (-not (Test-Path $zip) -or (Get-FileHash $zip -Algorithm SHA256).Hash -ne $LlvmMingw.Sha256) { Get-File $LlvmMingw.Url $zip }
+    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $LlvmMingw.Sha256) { throw 'the LLVM MinGW download is not the expected file' }
+    $tmp = Join-Path $Work 'llvm-mingw'
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $r = $LlvmMingw.Root
+    & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $tmp --exclude "$r/python" --exclude "$r/armv7-w64-mingw32" `
+        --exclude "$r/bin/lldb*" --exclude "$r/bin/liblldb*" --exclude "$r/bin/libpython*"
+    if ($LASTEXITCODE -ne 0) { throw "tar failed with exit code $LASTEXITCODE" }
+    # files FRo Mods already has there are its own: kept (/XC /XN /XO copy only what is missing)
+    & robocopy.exe (Join-Path $tmp $r) $dest /E /XC /XN /XO /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path (Join-Path $dest 'bin\clang++.exe'))) { throw 'clang++.exe is missing after the compiler was added' }
+    Say '      compiler: LLVM MinGW 20250417' 'Green'
+}
+
 # Whether Windows' own Start menu is gone: the playbook's option (it leaves HKLM\SOFTWARE\FRo
 # NoWindowsStart=1), or its program missing
 function Test-WindowsStartGone {
@@ -326,6 +391,7 @@ function Set-StartMod {
     if (-not (Test-Path $src)) { throw 'mods\fro-start.wh.cpp is missing' }
     $cli = Join-Path $ModsHome 'FRoMods-CLI.exe'
     if (-not (Test-Path $cli)) { throw 'FRoMods-CLI.exe is missing from the build' }
+    Install-ModsCompiler
     $a = @('--quiet', 'mod', 'install', '--file', $src)
     if (-not (Test-WindowsStartGone)) {
         if (-not (Test-Path $StartModKey) -or (Get-ItemProperty $StartModKey -ErrorAction SilentlyContinue).Disabled -eq 1) { $a += '--disabled' }
@@ -641,6 +707,7 @@ foreach ($app in $Apps) {
     try { & $Install[$app] }
     catch { $failed += $app; Say "    [failed] $($Names[$app]): $($_.Exception.Message)" 'Red' }
 }
+try { Save-DefaultApps } catch { Say "  [default apps] $($_.Exception.Message)" 'Yellow' }
 Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($failed.Count) {

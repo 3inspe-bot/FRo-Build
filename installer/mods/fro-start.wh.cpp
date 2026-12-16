@@ -157,6 +157,8 @@ empty colour takes the theme's.
 #include <thread>
 #include <vector>
 
+#include <windhawk_tool_mod.h>
+
 // ------------------------------------------------------------------ messages
 
 enum : UINT {
@@ -1629,19 +1631,12 @@ static void UiThread() {
 
 // ------------------------------------------------------------------ FRo Mods
 
-// FRo Mods runs this mod in a host process of its own (FRoMods-Mod.exe, named in @include). The host's
-// entry point only reports that the engine never reached it; the mod takes it over and runs the menu
-// there until it is turned off.
+// FRo Mods runs this mod in a host process of its own (FRoMods-Mod.exe, named in @include), through
+// windhawk_tool_mod.h: WhTool_ModEntryPoint runs there in place of the host's own entry point, and the
+// menu lives in it until the mod is turned off.
 static HANDLE g_instance;
 
-static void WINAPI EntryPoint_Hook() {
-    UiThread();
-    ExitProcess(0);
-}
-
-BOOL Wh_ModInit() {
-    DWORD session;
-    if (ProcessIdToSessionId(GetCurrentProcessId(), &session) && session == 0) return FALSE;
+BOOL WhTool_ModInit() {
     g_instance = CreateMutexW(nullptr, TRUE, L"Local\\FRo.Start");
     if (!g_instance || GetLastError() == ERROR_ALREADY_EXISTS) {
         Wh_Log(L"FRo Start is already running");
@@ -1649,20 +1644,19 @@ BOOL Wh_ModInit() {
     }
     g_settings = LoadSettings();
     PublishOptions(g_settings);
-    auto* dos = (IMAGE_DOS_HEADER*)GetModuleHandleW(nullptr);
-    auto* nt = (IMAGE_NT_HEADERS*)((BYTE*)dos + dos->e_lfanew);
-    void* entry = (BYTE*)dos + nt->OptionalHeader.AddressOfEntryPoint;
-    Wh_SetFunctionHook(entry, (void*)EntryPoint_Hook, nullptr);
     return TRUE;
 }
 
-void Wh_ModSettingsChanged() {
+void WhTool_ModEntryPoint() {
+    UiThread();
+}
+
+void WhTool_ModSettingsChanged() {
     if (g_wnd) PostMessage(g_wnd, WM_FRO_SETTINGS, 0, 0);
 }
 
-void Wh_ModUninit() {
+void WhTool_ModUninit() {
+    // the menu ends with its window; the process right after (windhawk_tool_mod.h)
     if (g_wnd) PostMessage(g_wnd, WM_FRO_QUIT, 0, 0);
-    // the menu ends with its window; the process with it
     Sleep(300);
-    ExitProcess(0);
 }
