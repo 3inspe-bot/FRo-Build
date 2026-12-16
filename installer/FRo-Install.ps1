@@ -317,33 +317,6 @@ function Repair-ModImports([string]$Dir) {
 }
 
 # The black Windows taskbar: Windows 11 Taskbar Styler, installed with FRoMods-CLI and set up
-# The mods of FRo and their settings, F4RIS' own (mods\fro-mods.json, exported from FRo Mods):
-# FRo Mods' "data import" installs each mod at the version written there and gives it those
-# settings, with FRo Mods' own settings. Done once per version of the file, so what the user
-# changes later in FRo Mods stays as they left it when this runs again.
-function Set-ModsProfile {
-    $file = Join-Path $Here 'mods\fro-mods.json'
-    if (-not (Test-Path $file)) { Say '      no mods\fro-mods.json' 'Yellow'; return }
-    $hash = (Get-FileHash $file -Algorithm SHA256).Hash
-    $mark = 'HKLM:\SOFTWARE\FRo'
-    if ((Get-ItemProperty $mark -ErrorAction SilentlyContinue).ModsProfile -eq $hash) { Say '      mods already set up'; return }
-    $cli = Join-Path $ModsHome 'FRoMods-CLI.exe'
-    if (-not (Test-Path $cli)) { throw 'FRoMods-CLI.exe is missing from the build' }
-    $import = @('--yes', '--quiet', 'data', 'import', $file, '--confirm-app-restart')
-    & $cli @import
-    if ($LASTEXITCODE -ne 0) {
-        # a mod with no ready-made build in the repository is compiled here: the compiler, then again
-        Say "      some mods need compiling (exit $LASTEXITCODE): adding the compiler" 'DarkGray'
-        Install-ModsCompiler
-        & $cli @import
-        if ($LASTEXITCODE -ne 0) { throw "data import failed (exit $LASTEXITCODE)" }
-    }
-    New-Item -Path $mark -Force | Out-Null
-    Set-ItemProperty $mark 'ModsProfile' $hash
-    $n = @((Get-Content $file -Raw | ConvertFrom-Json).mods).Count
-    Say "      $n mods with their settings (mods\fro-mods.json)" 'Green'
-}
-
 # FRo Start (mods\fro-start.wh.cpp): the Start menu of FRo, a mod of FRo Mods in a process of its own.
 # Compiled here by FRo Mods' compiler and stored as local@fro-start; its look and theme are its settings
 # in FRo Mods. Installed again each time, so that a newer FRo Start replaces the older; the settings the
@@ -730,10 +703,7 @@ $Install.Mods = {
     # Mods that an earlier FRo Mods downloaded still name the engine windhawk.dll and never loaded
     Repair-ModImports (Join-Path $ModsData 'Engine\Mods')
 
-    # F4RIS' mods and settings: taskbar, Start menu, Explorer, menus, Settings, translucent windows
-    if ([Environment]::OSVersion.Version.Build -ge 22000) {
-        try { Set-ModsProfile } catch { Say "      [mods] $($_.Exception.Message)" 'Yellow' }
-    }
+    # no mods are added here: F4RIS picks and sets the mods in FRo Mods
     # FRo Start, the Start menu of FRo
     try { Set-StartMod } catch { Say "      [FRo Start] $($_.Exception.Message)" 'Yellow' }
     Start-Process $exe -ArgumentList '-tray-only'
