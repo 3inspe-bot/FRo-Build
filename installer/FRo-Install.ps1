@@ -130,8 +130,13 @@ function Set-PackageDefaults([string]$PackageName, [string[]]$Exts) {
     $pkg = Get-AppxPackage -Name $PackageName | Select-Object -First 1
     if (-not $pkg) { throw "$PackageName is not installed" }
     $base = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\$($pkg.PackageFullName)"
-    $fa = Get-ChildItem $base -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.PSPath 'Capabilities\FileAssociations' } |
-        Where-Object { Test-Path $_ } | Select-Object -First 1
+    # written by Windows a moment after the package is added: waited for, up to 30 seconds
+    $fa = $null
+    for ($i = 0; $i -lt 30 -and -not $fa; $i++) {
+        $fa = Get-ChildItem $base -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.PSPath 'Capabilities\FileAssociations' } |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $fa) { Start-Sleep -Seconds 1 }
+    }
     if (-not $fa) { throw "no file associations registered for $PackageName" }
     $map = Get-ItemProperty $fa
     $n = 0
@@ -190,8 +195,21 @@ function Test-WebView2 {
 }
 
 # FRo Photos and FRo Mods draw parts of their windows with WebView2; the playbook's Edge removal takes it away
+# WebView2 brings Edge Update with it (two services, scheduled tasks, MicrosoftEdgeUpdate.exe
+# running after every start). WebView2 works without it; it is only not updated by itself.
+function Disable-EdgeUpdate {
+    foreach ($n in 'edgeupdate', 'edgeupdatem', 'MicrosoftEdgeElevationService') {
+        if (Get-Service $n -ErrorAction SilentlyContinue) {
+            Stop-Service $n -Force -ErrorAction SilentlyContinue
+            Set-Service $n -StartupType Disabled -ErrorAction SilentlyContinue
+        }
+    }
+    Get-ScheduledTask -TaskName 'MicrosoftEdgeUpdate*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+    Get-Process MicrosoftEdgeUpdate -ErrorAction SilentlyContinue | Stop-Process -Force
+}
+
 function Install-WebView2 {
-    if (Test-WebView2) { return }
+    if (Test-WebView2) { Disable-EdgeUpdate; return }
     $setup = Join-Path $Here 'webview2\MicrosoftEdgeWebview2Setup.exe'
     if (-not (Test-Path $setup)) { $setup = Join-Path $Work 'MicrosoftEdgeWebview2Setup.exe'; Get-File $WebView2Online $setup }
     # an entry left by the Edge removal (files gone) makes the installer think it is there
@@ -200,6 +218,7 @@ function Install-WebView2 {
     $p = Start-Process $setup -ArgumentList '/silent /install' -Wait -PassThru
     if (Test-WebView2) { Say '      WebView2 installed' }
     else { throw "WebView2 setup exit code $($p.ExitCode), runtime still missing" }
+    Disable-EdgeUpdate
 }
 
 # Top-level keys of a TOML file, written before its first [table] (keys after one would belong to it)
@@ -395,7 +414,9 @@ $Install.Files = {
     $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     New-Item -Path $run -Force | Out-Null
     Set-ItemProperty $run 'FRo Files' "`"$app`" --background"
-    Set-ItemProperty $run 'FRo Look' "`"$(Join-Path $dest 'FRoLook.exe')`" --background"
+    # FRo Look is not started with Windows: FRo Files starts it when a file is previewed (one process less)
+    Remove-ItemProperty $run 'FRo Look' -ErrorAction SilentlyContinue
+    Get-Process FRoLook -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Process $app -ArgumentList '--background'
 
     # FRo Snip (lib\FRo-Snip.cs): its own small program, from sign-in; Win+Shift+S starts the
@@ -461,10 +482,36 @@ $Install.Photos = {
 
 $Install.Notes = {
     Install-Package (Get-Build 'Notes')
-    Set-PackageDefaults 'FRo.Notes' $TextExts
     # notepad.exe (Start, Run, links, other programs) opens FRo Notes
     Set-Redirect 'notepad.exe' 'exe' 'FRoNotes.exe'
-    Say '      FRo Notes is the default for text files' 'Green'
+    $notes = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\FRoNotes.exe'
+    $open = "`"$notes`" `"%1`""
+
+    # the text types Windows keeps for Notepad (.ini, .inf, .log, the Edit of scripts) open in FRo Notes
+    $cls = 'HKCU:\Software\Classes'
+    foreach ($k in 'txtfilelegacy\Shell\Open\Command', 'inifile\Shell\Open\Command', 'inifile\Shell\Edit\Command',
+                   'inffile\Shell\Open\Command', 'txtfile\Shell\Open\Command', 'txtfile\Shell\Edit\Command',
+                   'Microsoft.PowerShellScript.1\Shell\Edit\Command', 'batfile\Shell\Edit\Command', 'cmdfile\Shell\Edit\Command',
+                   'regfile\Shell\Edit\Command', 'VBSFile\Shell\Edit\Command', 'JSFile\Shell\Edit\Command') {
+        New-Item -Path "$cls\$k" -Force | Out-Null
+        Set-ItemProperty "$cls\$k" '(default)' $open
+    }
+    Remove-Item 'Registry::HKEY_CLASSES_ROOT\*\OpenWithList\notepad.exe' -Recurse -Force -ErrorAction SilentlyContinue
+    # "notepad" in Run and in other programs' ShellExecute finds FRo Notes
+    $ap = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\notepad.exe'
+    New-Item -Path $ap -Force | Out-Null
+    Set-ItemProperty $ap '(default)' $notes
+
+    # Notepad itself goes: the Store app and the Windows one
+    Get-AppxPackage -AllUsers 'Microsoft.WindowsNotepad*' -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
+    Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like 'Microsoft.WindowsNotepad*' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null
+    try {
+        Get-WindowsCapability -Online -ErrorAction Stop | Where-Object { $_.Name -like 'Microsoft.Windows.Notepad*' -and $_.State -eq 'Installed' } |
+            ForEach-Object { Remove-WindowsCapability -Online -Name $_.Name -ErrorAction Stop | Out-Null; Say "      removed $($_.Name)" }
+    } catch { Say "      [Notepad] $($_.Exception.Message)" 'Yellow' }
+
+    Set-PackageDefaults 'FRo.Notes' $TextExts
+    Say '      FRo Notes is the default for text files; Notepad removed' 'Green'
 }
 
 $Install.Player = {
