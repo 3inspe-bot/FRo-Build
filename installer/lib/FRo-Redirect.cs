@@ -2,11 +2,14 @@
 // (Image File Execution Options "Debugger"), and it opens the FRo app instead.
 //
 // Windows runs:  FRo-Redirect.exe <mode> <target> <the program asked for> [its arguments]
+// A copy named notepad.exe works as "FRo-Redirect.exe exe FRoNotes.exe".
 //   exe  <file>   starts <file> with the same arguments. A bare name such as
 //                 FRoNotes.exe is looked up in the app aliases of the user
 //                 (%LOCALAPPDATA%\Microsoft\WindowsApps), then in PATH.
 //   open <appid>  opens each file argument with its default app (a FRo app);
 //                 with no file, starts the packaged app shell:AppsFolder\<appid>.
+//   block         starts nothing: a Windows program a gaming PC does not use
+//                 (Narrator, Magnifier, ...) and its keys do nothing.
 //
 // Built by FRo Setup with the C# compiler of the .NET Framework that every
 // Windows has, so the playbook carries no ready-made program.
@@ -30,9 +33,23 @@ static class FRoRedirect
     {
         List<string> head;
         string rest = Split(Environment.CommandLine, 4, true, out head);
-        if (head.Count < 3) return 1;
-        string mode = head[1];
-        string target = head[2];
+        string mode, target;
+        string self = Path.GetFileName(Assembly.GetExecutingAssembly().Location);
+        if (string.Equals(self, "notepad.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            // copied in as notepad.exe (Windows' own is removed): "notepad <file>" in cmd,
+            // Run and other programs opens FRo Notes with the same arguments
+            rest = Split(Environment.CommandLine, 1, true, out head);
+            mode = "exe";
+            target = "FRoNotes.exe";
+        }
+        else
+        {
+            if (head.Count >= 2 && head[1] == "block") return 0;
+            if (head.Count < 3) return 1;
+            mode = head[1];
+            target = head[2];
+        }
         try
         {
             if (mode == "exe")

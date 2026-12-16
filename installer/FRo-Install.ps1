@@ -594,27 +594,8 @@ $Install.Photos = {
 
 $Install.Notes = {
     Install-Package (Get-Build 'Notes')
-    # notepad.exe (Start, Run, links, other programs) opens FRo Notes
-    Set-Redirect 'notepad.exe' 'exe' 'FRoNotes.exe'
-    $notes = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\FRoNotes.exe'
-    $open = "`"$notes`" `"%1`""
-
-    # the text types Windows keeps for Notepad (.ini, .inf, .log, the Edit of scripts) open in FRo Notes
-    $cls = 'HKCU:\Software\Classes'
-    foreach ($k in 'txtfilelegacy\Shell\Open\Command', 'inifile\Shell\Open\Command', 'inifile\Shell\Edit\Command',
-                   'inffile\Shell\Open\Command', 'txtfile\Shell\Open\Command', 'txtfile\Shell\Edit\Command',
-                   'Microsoft.PowerShellScript.1\Shell\Edit\Command', 'batfile\Shell\Edit\Command', 'cmdfile\Shell\Edit\Command',
-                   'regfile\Shell\Edit\Command', 'VBSFile\Shell\Edit\Command', 'JSFile\Shell\Edit\Command') {
-        New-Item -Path "$cls\$k" -Force | Out-Null
-        Set-ItemProperty "$cls\$k" '(default)' $open
-    }
-    Remove-Item 'Registry::HKEY_CLASSES_ROOT\*\OpenWithList\notepad.exe' -Recurse -Force -ErrorAction SilentlyContinue
-    # "notepad" in Run and in other programs' ShellExecute finds FRo Notes
-    $ap = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\notepad.exe'
-    New-Item -Path $ap -Force | Out-Null
-    Set-ItemProperty $ap '(default)' $notes
-
-    # Notepad itself goes: the Store app and the Windows one
+    # Windows' Notepad (Store app and the notepad.exe of Windows) goes first: removing the
+    # Windows one takes away C:\Windows\notepad.exe and System32\notepad.exe
     Get-AppxPackage -AllUsers 'Microsoft.WindowsNotepad*' -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
     Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like 'Microsoft.WindowsNotepad*' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null
     try {
@@ -622,8 +603,58 @@ $Install.Notes = {
             ForEach-Object { Remove-WindowsCapability -Online -Name $_.Name -ErrorAction Stop | Out-Null; Say "      removed $($_.Name)" }
     } catch { Say "      [Notepad] $($_.Exception.Message)" 'Yellow' }
 
-    Set-PackageDefaults 'FRo.Notes' $TextExts
-    Say '      FRo Notes is the default for text files; Notepad removed' 'Green'
+    # In their place a notepad.exe of FRo (FRo Redirect under that name) that opens FRo Notes:
+    # "notepad file.txt" in cmd, Run, links and other programs. A real file, the same for every
+    # user, so it does not matter who runs this setup.
+    $redirect = Get-CsTool 'FRo-Redirect'
+    $stub = Join-Path $env:WINDIR 'System32\notepad.exe'
+    foreach ($d in (Join-Path $env:WINDIR 'System32'), $env:WINDIR, (Join-Path $env:WINDIR 'SysWOW64')) {
+        if (-not (Test-Path $d)) { continue }
+        try { Copy-Item $redirect (Join-Path $d 'notepad.exe') -Force -ErrorAction Stop }
+        catch { Say "      [notepad.exe] ${d}: $($_.Exception.Message)" 'Yellow' }
+    }
+    Set-Redirect 'notepad.exe' 'exe' 'FRoNotes.exe'
+    $ap = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\notepad.exe'
+    New-Item -Path $ap -Force | Out-Null
+    Set-ItemProperty $ap '(default)' $stub
+    $open = "`"$stub`" `"%1`""
+
+    # the text types Windows keeps for Notepad (.ini, .inf, .log, the Edit of scripts) open in FRo Notes
+    foreach ($cls in 'HKLM:\SOFTWARE\Classes', 'HKCU:\Software\Classes') {
+        foreach ($k in 'txtfilelegacy\Shell\Open\Command', 'inifile\Shell\Open\Command', 'inifile\Shell\Edit\Command',
+                       'inffile\Shell\Open\Command', 'txtfile\Shell\Open\Command', 'txtfile\Shell\Edit\Command',
+                       'Microsoft.PowerShellScript.1\Shell\Edit\Command', 'batfile\Shell\Edit\Command', 'cmdfile\Shell\Edit\Command',
+                       'regfile\Shell\Edit\Command', 'VBSFile\Shell\Edit\Command', 'JSFile\Shell\Edit\Command') {
+            New-Item -Path "$cls\$k" -Force | Out-Null
+            Set-ItemProperty "$cls\$k" '(default)' $open
+        }
+    }
+    Remove-Item 'Registry::HKEY_CLASSES_ROOT\*\OpenWithList\notepad.exe' -Recurse -Force -ErrorAction SilentlyContinue
+
+    # Text files: a file type of FRo Notes that opens it through that notepad.exe. It is there for
+    # every user from the first sign-in, before Windows has added the packaged app for them, so
+    # the default is never dropped for want of the app.
+    $cls = 'HKLM:\SOFTWARE\Classes'
+    $cap = 'HKLM:\SOFTWARE\FRoNotes\Capabilities'
+    New-Item -Path "$cap\FileAssociations" -Force | Out-Null
+    Set-ItemProperty $cap ApplicationName 'FRo Notes'; Set-ItemProperty $cap ApplicationDescription 'FRo Notes text editor'
+    New-Item -Path 'HKLM:\SOFTWARE\RegisteredApplications' -Force | Out-Null
+    Set-ItemProperty 'HKLM:\SOFTWARE\RegisteredApplications' 'FRoNotes' 'SOFTWARE\FRoNotes\Capabilities'
+    foreach ($e in $TextExts) {
+        $up = $e.TrimStart('.').ToUpperInvariant()
+        $prog = 'FRoNotes.AssocFile.' + $up
+        New-Item -Path "$cls\$prog\shell\open\command" -Force | Out-Null
+        Set-ItemProperty "$cls\$prog" '(default)' "$up file"
+        Set-ItemProperty "$cls\$prog" 'FriendlyAppName' 'FRo Notes'
+        New-Item -Path "$cls\$prog\DefaultIcon" -Force | Out-Null
+        Set-ItemProperty "$cls\$prog\DefaultIcon" '(default)' '%SystemRoot%\System32\imageres.dll,-102'
+        Set-ItemProperty "$cls\$prog\shell\open\command" '(default)' $open
+        New-Item -Path "$cls\$e\OpenWithProgids" -Force | Out-Null
+        New-ItemProperty -Path "$cls\$e\OpenWithProgids" -Name $prog -Value '' -PropertyType String -Force | Out-Null
+        Set-ItemProperty "$cap\FileAssociations" $e $prog
+        Set-Default $prog @($e)
+    }
+    Say "      FRo Notes is the default for $($TextExts.Count) text types; notepad opens FRo Notes" 'Green'
 }
 
 $Install.Player = {
@@ -710,6 +741,19 @@ foreach ($app in $Apps) {
     catch { $failed += $app; Say "    [failed] $($Names[$app]): $($_.Exception.Message)" 'Red' }
 }
 try { Save-DefaultApps } catch { Say "  [default apps] $($_.Exception.Message)" 'Yellow' }
+
+# Windows programs a gaming PC does not use: Narrator, Magnifier, Voice access, Live captions.
+# They stay on disk (Windows updates expect them) but do not start, from Start, Run or their
+# keys (Win+Ctrl+Enter, Win+Plus, Win+Ctrl+S, Win+Ctrl+L) in the middle of a game.
+try {
+    $redirect = Get-CsTool 'FRo-Redirect'
+    foreach ($p in 'Narrator.exe', 'Magnify.exe', 'VoiceAccess.exe', 'LiveCaptions.exe') {
+        $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$p"
+        New-Item -Path $key -Force | Out-Null
+        Set-ItemProperty $key 'Debugger' "`"$redirect`" block"
+    }
+    Say '  Narrator, Magnifier, Voice access, Live captions: off'
+} catch { Say "  [accessibility] $($_.Exception.Message)" 'Yellow' }
 Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($failed.Count) {
