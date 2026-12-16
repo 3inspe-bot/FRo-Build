@@ -151,6 +151,8 @@ empty colour takes the theme's.
 
 #include <algorithm>
 #include <atomic>
+#include <cstdarg>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1634,21 +1636,107 @@ static void UiThread() {
 // FRo Mods runs this mod in a host process of its own (FRoMods-Mod.exe, named in @include), through
 // windhawk_tool_mod.h: WhTool_ModEntryPoint runs there in place of the host's own entry point, and the
 // menu lives in it until the mod is turned off.
+//
+// At sign-in FRo Mods can reach the host only once its entry point already runs: the host then shows
+// "Running the mod failed" and waits on that box. FRo Start still starts then: on a thread of its own,
+// with the box closed and the host's own exit stopped, so that the process stays for the menu.
 static HANDLE g_instance;
+static std::atomic<bool> g_entryReached{false}, g_uiStarted{false}, g_quitting{false};
+static DWORD g_menuThreadId;
+
+static void Trace(PCWSTR fmt, ...) {
+    WCHAR msg[512];
+    va_list a;
+    va_start(a, fmt);
+    _vsnwprintf_s(msg, _TRUNCATE, fmt, a);
+    va_end(a);
+    Wh_Log(L"%s", msg);
+    WCHAR path[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH)) return;
+    std::wstring dir = std::wstring(path) + L"\\FRo";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    HANDLE f = CreateFileW((dir + L"\\FRo-Start.log").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char line[700];
+    int n = snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d [%lu] %ls\r\n", t.wYear, t.wMonth, t.wDay,
+                     t.wHour, t.wMinute, t.wSecond, GetCurrentProcessId(), msg);
+    DWORD w;
+    if (n > 0) WriteFile(f, line, (DWORD)std::min<int>(n, sizeof(line) - 1), &w, nullptr);
+    CloseHandle(f);
+}
+
+using RtlExitUserProcess_t = void(NTAPI*)(LONG);
+static RtlExitUserProcess_t RtlExitUserProcess_Original;
+static void NTAPI RtlExitUserProcess_Hook(LONG status) {
+    // the host's own exit, once its box is closed: only its thread ends, the menu stays
+    if (!g_quitting && g_uiStarted && GetCurrentThreadId() != g_menuThreadId) {
+        Trace(L"the host's exit (%ld) held back: FRo Start stays", status);
+        ExitThread(0);
+    }
+    RtlExitUserProcess_Original(status);
+}
+
+static BOOL CALLBACK CloseHostBox(HWND w, LPARAM) {
+    DWORD pid;
+    GetWindowThreadProcessId(w, &pid);
+    WCHAR cls[16];
+    if (pid == GetCurrentProcessId() && GetClassNameW(w, cls, ARRAYSIZE(cls)) && !wcscmp(cls, L"#32770")) {
+        PostMessageW(w, WM_COMMAND, IDOK, 0);
+        Trace(L"the host's box closed");
+    }
+    return TRUE;
+}
+
+static DWORD WINAPI LateStart(LPVOID) {
+    // in time, the entry point comes within moments of the mod's start
+    for (int i = 0; i < 30 && !g_entryReached; i++) Sleep(100);
+    if (g_entryReached || g_uiStarted.exchange(true)) return 0;
+    Trace(L"started after the host's entry point: running on a thread of its own");
+    g_menuThreadId = GetCurrentThreadId();
+    if (auto rtlExit = (void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlExitUserProcess")) {
+        Wh_SetFunctionHook(rtlExit, (void*)RtlExitUserProcess_Hook, (void**)&RtlExitUserProcess_Original);
+        Wh_ApplyHookOperations();
+    }
+    std::thread([] {
+        for (int i = 0; i < 50 && !g_quitting; i++) {
+            EnumWindows(CloseHostBox, 0);
+            Sleep(100);
+        }
+    }).detach();
+    UiThread();
+    g_quitting = true;
+    ExitProcess(0);
+}
 
 BOOL WhTool_ModInit() {
     g_instance = CreateMutexW(nullptr, TRUE, L"Local\\FRo.Start");
     if (!g_instance || GetLastError() == ERROR_ALREADY_EXISTS) {
-        Wh_Log(L"FRo Start is already running");
+        Trace(L"FRo Start is already running");
         return FALSE;
     }
     g_settings = LoadSettings();
     PublishOptions(g_settings);
+    Trace(L"FRo Start loaded");
     return TRUE;
 }
 
+void WhTool_ModAfterInit() {
+    if (HANDLE t = CreateThread(nullptr, 0, LateStart, nullptr, 0, nullptr)) CloseHandle(t);
+}
+
 void WhTool_ModEntryPoint() {
+    g_entryReached = true;
+    if (g_uiStarted.exchange(true)) {
+        // started late after all: the menu is on its thread
+        Sleep(INFINITE);
+    }
+    Trace(L"started from the host's entry point");
+    g_menuThreadId = GetCurrentThreadId();
     UiThread();
+    g_quitting = true;
 }
 
 void WhTool_ModSettingsChanged() {
@@ -1657,6 +1745,8 @@ void WhTool_ModSettingsChanged() {
 
 void WhTool_ModUninit() {
     // the menu ends with its window; the process right after (windhawk_tool_mod.h)
+    g_quitting = true;
+    Trace(L"FRo Start turned off");
     if (g_wnd) PostMessage(g_wnd, WM_FRO_QUIT, 0, 0);
     Sleep(300);
 }
