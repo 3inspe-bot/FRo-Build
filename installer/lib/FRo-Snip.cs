@@ -183,6 +183,8 @@ static class FRoSnip
         string[] places = {
             Path.Combine(local, @"Programs\FRo Files\FRoFiles.exe"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"FRo Files\FRoFiles.exe"),
+            // a copy kept together, as in the test kit
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FRoFiles.exe"),
         };
         foreach (string p in places) if (File.Exists(p)) return p;
         return null;
