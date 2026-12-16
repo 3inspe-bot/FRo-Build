@@ -1,0 +1,190 @@
+// FRo Snip: Win+Shift+S starts the screen snip of FRo Files, whether FRo Files
+// is running or not. It runs on its own, small and in the background, from
+// sign-in (HKCU Run), and does nothing but wait for that key.
+//
+//   FRo-Snip.exe            wait for Win+Shift+S (one copy per user session)
+//   FRo-Snip.exe --now      start a snip at once, as the key does
+//
+// The snip itself is FRo Files' own: "FRoFiles.exe --snip" opens it as a
+// separate process that ends when the snip is over.
+//
+// Built by FRo Setup with the C# compiler of the .NET Framework that every
+// Windows has, so the playbook carries no ready-made program.
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+[assembly: AssemblyTitle("FRo Snip")]
+[assembly: AssemblyProduct("FRo")]
+[assembly: AssemblyCompany("F4RIS")]
+[assembly: AssemblyCopyright("© F4RIS")]
+[assembly: AssemblyVersion("1.0.0.0")]
+
+static class FRoSnip
+{
+    const int WH_KEYBOARD_LL = 13;
+    const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105;
+    const int WM_APP_SNIP = 0x8001;
+    const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_S = 0x53;
+    // An unassigned key, pressed and let go when S is taken: Windows then sees Win used with
+    // another key, so letting go of Win does not open Start.
+    const ushort VK_MASK = 0xE8;
+    const uint LLKHF_INJECTED = 0x10;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public IntPtr extra; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr extra; }
+
+    // INPUT with the keyboard member; padded to the size of the union's largest member (MOUSEINPUT)
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    struct INPUT64 { [FieldOffset(0)] public uint type; [FieldOffset(8)] public KEYBDINPUT ki; }
+
+    [StructLayout(LayoutKind.Explicit, Size = 28)]
+    struct INPUT32 { [FieldOffset(0)] public uint type; [FieldOffset(4)] public KEYBDINPUT ki; }
+
+    delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr mod, uint thread);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll", EntryPoint = "SendInput")] static extern uint SendInput64(uint n, INPUT64[] inputs, int size);
+    [DllImport("user32.dll", EntryPoint = "SendInput")] static extern uint SendInput32(uint n, INPUT32[] inputs, int size);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+
+    static HookProc proc;   // kept: the hook calls it for as long as the program runs
+    static uint mainThread;
+    static bool lwin, rwin, shift, ctrl, alt;
+    static bool sTaken;     // the S key went to the snip: its repeats and its release go nowhere
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--now") return StartSnip() ? 0 : 1;
+
+        bool first;
+        using (var one = new Mutex(true, @"Local\FRo.Snip", out first))
+        {
+            if (!first) return 0;
+            mainThread = GetCurrentThreadId();
+            proc = Hook;
+            IntPtr hook = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
+            if (hook == IntPtr.Zero) return 2;
+            MSG msg;
+            while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_SNIP) StartSnip();
+            }
+        }
+        return 0;
+    }
+
+    static IntPtr Hook(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code >= 0)
+        {
+            var k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+            int m = wParam.ToInt32();
+            bool down = m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
+            bool up = m == WM_KEYUP || m == WM_SYSKEYUP;
+            if ((k.flags & LLKHF_INJECTED) == 0 || k.vkCode != VK_MASK)
+            {
+                switch ((int)k.vkCode)
+                {
+                    case VK_LWIN: lwin = down || (!up && lwin); break;
+                    case VK_RWIN: rwin = down || (!up && rwin); break;
+                    case VK_SHIFT: case 0xA0: case 0xA1: shift = down || (!up && shift); break;
+                    case VK_CONTROL: case 0xA2: case 0xA3: ctrl = down || (!up && ctrl); break;
+                    case VK_MENU: case 0xA4: case 0xA5: alt = down || (!up && alt); break;
+                }
+            }
+            if (k.vkCode == VK_S && (k.flags & LLKHF_INJECTED) == 0)
+            {
+                if (down)
+                {
+                    if (sTaken) return (IntPtr)1;   // a repeat of the held key
+                    // the state seen by the hook, checked against the system's (a key let go
+                    // while another program had the input would otherwise stay "down" here)
+                    bool win = (lwin || rwin) && (Held(VK_LWIN) || Held(VK_RWIN));
+                    bool sh = shift && Held(VK_SHIFT);
+                    if (win && sh && !ctrl && !alt)
+                    {
+                        sTaken = true;
+                        Mask();
+                        // the snip is started from the message loop: a hook must answer at once
+                        PostThreadMessage(mainThread, WM_APP_SNIP, IntPtr.Zero, IntPtr.Zero);
+                        return (IntPtr)1;
+                    }
+                }
+                else if (up && sTaken)
+                {
+                    sTaken = false;
+                    return (IntPtr)1;
+                }
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
+    }
+
+    static bool Held(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+    static void Mask()
+    {
+        const uint KEYUP = 2;
+        if (IntPtr.Size == 8)
+        {
+            var i = new INPUT64[2];
+            i[0].type = 1; i[0].ki.wVk = VK_MASK;
+            i[1].type = 1; i[1].ki.wVk = VK_MASK; i[1].ki.dwFlags = KEYUP;
+            SendInput64(2, i, Marshal.SizeOf(typeof(INPUT64)));
+        }
+        else
+        {
+            var i = new INPUT32[2];
+            i[0].type = 1; i[0].ki.wVk = VK_MASK;
+            i[1].type = 1; i[1].ki.wVk = VK_MASK; i[1].ki.dwFlags = KEYUP;
+            SendInput32(2, i, Marshal.SizeOf(typeof(INPUT32)));
+        }
+    }
+
+    static DateTime last = DateTime.MinValue;
+
+    static bool StartSnip()
+    {
+        // one snip at a time: a second press while the first is still opening is dropped
+        if ((DateTime.UtcNow - last).TotalMilliseconds < 800) return true;
+        last = DateTime.UtcNow;
+        string exe = FindFiles();
+        if (exe == null) return false;
+        try
+        {
+            var psi = new ProcessStartInfo(exe, "--snip");
+            psi.UseShellExecute = false;
+            psi.WorkingDirectory = Path.GetDirectoryName(exe);
+            Process.Start(psi);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    static string FindFiles()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string[] places = {
+            Path.Combine(local, @"Programs\FRo Files\FRoFiles.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"FRo Files\FRoFiles.exe"),
+        };
+        foreach (string p in places) if (File.Exists(p)) return p;
+        return null;
+    }
+}

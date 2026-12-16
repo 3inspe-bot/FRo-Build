@@ -1,4 +1,4 @@
-# Publishes a test build (made by "Build FRo apps" with the newest code) after it was
+# Publishes a test build (test-N, made by "Build FRo apps") after it was
 # tried: it becomes the latest release, which the F4RIS playbook installs.
 name: Publish FRo test build
 
@@ -27,5 +27,5 @@ jobs:
           fi
           if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then echo "No test build to publish"; exit 1; fi
           n=${TAG#test-}
-          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --prerelease=false --latest --title "FRo apps, build $n (newest original code)"
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --prerelease=false --latest --title "FRo apps, build $n"
           echo "Published $TAG: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -218,10 +218,11 @@ function Set-TomlTop([string]$Path, [System.Collections.IDictionary]$Values) {
     [IO.File]::WriteAllLines($Path, $out, (New-Object Text.UTF8Encoding $false))
 }
 
-# FRo Redirect (lib\FRo-Redirect.cs), built with the C# compiler of the .NET Framework that every Windows has
-function Get-Redirect {
-    $exe = Join-Path $Bin 'FRo-Redirect.exe'
-    $src = Join-Path $Here 'lib\FRo-Redirect.cs'
+# The small FRo tools in lib\*.cs (FRo Redirect, FRo Snip), built with the C# compiler of the
+# .NET Framework that every Windows has
+function Get-CsTool([string]$Name) {
+    $exe = Join-Path $Bin "$Name.exe"
+    $src = Join-Path $Here "lib\$Name.cs"
     if ((Test-Path $exe) -and (Get-Item $exe).LastWriteTime -ge (Get-Item $src).LastWriteTime) { return $exe }
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
@@ -233,11 +234,50 @@ function Get-Redirect {
 # Windows starts FRo Redirect in place of a Windows program (Image File Execution Options),
 # which opens the FRo app: Start menu, Run, links and other programs that start that program
 function Set-Redirect([string]$Image, [string]$Mode, [string]$Target) {
-    $exe = Get-Redirect
+    $exe = Get-CsTool 'FRo-Redirect'
     $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$Image"
     New-Item -Path $key -Force | Out-Null
     Set-ItemProperty $key 'Debugger' "`"$exe`" $Mode $Target"
     Say "      $Image opens $Target"
+}
+
+# FRo Mods' engine is FRo-Mods.dll; a mod DLL downloaded by an FRo Mods before 3.6 imports it as
+# windhawk.dll (the repository's name), which no program has, so it never loaded. The two names
+# are the same length: the name is changed in place and nothing else in the file moves.
+function Repair-ModImports([string]$Dir) {
+    if (-not (Test-Path $Dir)) { return }
+    $latin = [Text.Encoding]::GetEncoding(28591)
+    foreach ($f in Get-ChildItem $Dir -Recurse -Filter '*.dll' -File -ErrorAction SilentlyContinue) {
+        try {
+            $bytes = [IO.File]::ReadAllBytes($f.FullName)
+            $text = $latin.GetString($bytes)
+            $changed = $false
+            foreach ($from in "windhawk.dll`0", "WINDHAWK.DLL`0", "Windhawk.dll`0") {
+                $at = 0
+                while (($at = $text.IndexOf($from, $at, [StringComparison]::Ordinal)) -ge 0) {
+                    $latin.GetBytes("FRo-Mods.dll`0").CopyTo($bytes, $at)
+                    $at += $from.Length; $changed = $true
+                }
+            }
+            if ($changed) { [IO.File]::WriteAllBytes($f.FullName, $bytes); Say "      mod repaired: $($f.Name)" }
+        } catch { Say "      [mod] $($f.Name): $($_.Exception.Message)" 'Yellow' }
+    }
+}
+
+# The black Windows taskbar: Windows 11 Taskbar Styler, installed with FRoMods-CLI and set up
+function Set-TaskbarMod {
+    $id = 'windows-11-taskbar-styler'
+    if (Test-Path "HKLM:\SOFTWARE\FRo Mods\Engine\Mods\$id") { Say '      taskbar mod already set up'; return }
+    $cli = Join-Path $ModsHome 'FRoMods-CLI.exe'
+    if (-not (Test-Path $cli)) { throw 'FRoMods-CLI.exe is missing from the build' }
+    Run $cli @('--quiet', 'mod', 'install', $id)
+    $bar = 'Taskbar.TaskbarFrame > Grid#RootGrid > Taskbar.TaskbarBackground > Grid > Rectangle#BackgroundFill'
+    $flyout = 'Taskbar.TaskbarBackground#HoverFlyoutBackgroundControl > Grid > Rectangle#BackgroundFill'
+    Run $cli @('--quiet', 'mod', 'settings', 'set', $id,
+        "controlStyles[0].target=$bar", 'controlStyles[0].styles[0]=Fill=Black',
+        "controlStyles[1].target=$flyout", 'controlStyles[1].styles[0]=Fill=Black',
+        'controlStyles[2].target=Rectangle#BackgroundStroke', 'controlStyles[2].styles[0]=Visibility=Collapsed')
+    Say '      taskbar: black (Windows 11 Taskbar Styler)' 'Green'
 }
 
 # --------------------------------------------------------------------- apps
@@ -296,16 +336,17 @@ $Install.Files = {
     Get-Process FRoFiles -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
 
-    # Quick setup, already answered: all black, Explorer windows open in FRo Files, the Dock
-    # takes the taskbar's place, it waits in the background, Win+Shift+S opens its screen snip
+    # Quick setup, already answered: all black, Explorer windows open in FRo Files, it waits in
+    # the background. The Windows taskbar stays (FRo Mods makes it black), so the Dock is off;
+    # Win+Shift+S belongs to FRo Snip, which works with FRo Files closed too
     Set-TomlTop (Join-Path $env:APPDATA 'FRo Files\settings.toml') ([ordered]@{
         theme                  = '"black"'
         catch_explorer_windows = 'true'
-        dock_enabled           = 'true'
+        dock_enabled           = 'false'
         run_in_background      = 'true'
         quick_setup_closed     = 'true'
         quick_setup_clicked    = '["archives"]'
-        snip_win_shift_s       = 'true'
+        snip_win_shift_s       = 'false'
     })
 
     # Open / Save windows of other programs: the dialog DLL in its own folder (as the app keeps it), readable by packaged apps
@@ -356,7 +397,18 @@ $Install.Files = {
     Set-ItemProperty $run 'FRo Files' "`"$app`" --background"
     Set-ItemProperty $run 'FRo Look' "`"$(Join-Path $dest 'FRoLook.exe')`" --background"
     Start-Process $app -ArgumentList '--background'
-    Say '      FRo Files: folders, Win+E, Explorer windows, Open/Save, archives, Dock, starts with Windows' 'Green'
+
+    # FRo Snip (lib\FRo-Snip.cs): its own small program, from sign-in; Win+Shift+S starts the
+    # screen snip of FRo Files (FRoFiles.exe --snip) whether FRo Files is open or not
+    try {
+        $snip = Get-CsTool 'FRo-Snip'
+        Get-Process 'FRo-Snip' -ErrorAction SilentlyContinue | Stop-Process -Force
+        Set-ItemProperty $run 'FRo Snip' "`"$snip`""
+        # started through Explorer, so it runs as the user and not with this installer's rights
+        Start-Process explorer.exe -ArgumentList "`"$snip`""
+        Say '      Win+Shift+S: FRo Snip' 'Green'
+    } catch { Say "      [FRo Snip] $($_.Exception.Message)" 'Yellow' }
+    Say '      FRo Files: folders, Win+E, Explorer windows, Open/Save, archives, starts with Windows' 'Green'
 }
 
 $Install.Photos = {
@@ -474,6 +526,16 @@ $Install.Mods = {
 
     New-Shortcut (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Mods.lnk') $exe $ModsHome
     New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'FRo Mods.lnk') $exe $ModsHome
+
+    # Mods that an earlier FRo Mods downloaded still name the engine windhawk.dll and never loaded
+    Repair-ModImports (Join-Path $ModsData 'Engine\Mods')
+
+    # The Windows taskbar, black, from FRo Mods (Windows 11 Taskbar Styler from the mods
+    # repository): black bar and hover flyouts, no line on top. Set up once: what the user
+    # changes later in FRo Mods stays as they left it when this runs again
+    if ([Environment]::OSVersion.Version.Build -ge 22000) {
+        try { Set-TaskbarMod } catch { Say "      [taskbar] $($_.Exception.Message)" 'Yellow' }
+    }
     Start-Process $exe -ArgumentList '-tray-only'
     Say "      FRo Mods installed in $ModsHome" 'Green'
 }

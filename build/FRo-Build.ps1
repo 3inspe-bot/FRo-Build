@@ -249,6 +249,9 @@ switch ($App) {
         Push-Location $fe
         try { Run npm @('ci', '--no-audit', '--no-fund'); Run npm @('run', 'build-tauri') } finally { Pop-Location }
         $core = Join-Path $dir 'src\windhawk-core'
+        # (the destination made first: copied into a folder that is not there, Copy-Item flattens the sub-folders, so the
+        # interface's locales\en\translation.json landed in en\ and every text showed as its key)
+        New-Item -ItemType Directory -Force -Path (Join-Path $core 'ui\assets') | Out-Null
         Copy-Item -Path (Join-Path $fe 'dist\apps\windhawk-frontend\*') -Destination (Join-Path $core 'ui\assets') -Recurse -Force
         Push-Location $core
         try { Run cargo @('build', '--release', '-p', 'windhawk-ui', '-p', 'windhawk-cli', '-p', 'windhawk-core-ffi') } finally { Pop-Location }

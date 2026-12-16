@@ -2,9 +2,10 @@
 # publishes them as one release (FRo-<App>.zip each), which the F4RIS playbook
 # installs from: https://github.com/3inspe-bot/FRo-Build/releases/latest
 #
-# Run by hand (Actions > Build FRo apps > Run workflow), it can take the newest code
-# of each original instead: that build is published as a test release, which users
-# do not get until it is published with "Publish FRo test build".
+# Every build is first published as a test release (test-N), which users do not get
+# until it is published with "Publish FRo test build". A push builds the tested
+# commits of each original; run by hand (Actions > Build FRo apps > Run workflow), it
+# can take the newest code instead, or go straight to users ("release").
 name: Build FRo apps
 
 on:
@@ -16,10 +17,11 @@ on:
       source:
         description: 'Code of the original apps'
         type: choice
-        default: 'latest: newest code, as a test build'
+        default: 'pinned: the tested commits, as a test build'
         options:
+          - 'pinned: the tested commits, as a test build'
           - 'latest: newest code, as a test build'
-          - 'pinned: the tested commits'
+          - 'release: the tested commits, straight to users'
 
 permissions:
   contents: read
@@ -30,6 +32,7 @@ concurrency:
 
 env:
   FRO_LATEST: ${{ startsWith(inputs.source, 'latest') && '1' || '' }}
+  FRO_TEST: ${{ !startsWith(inputs.source, 'release') && '1' || '' }}
 
 jobs:
   build:
@@ -120,13 +123,14 @@ jobs:
           ls -la dist
 
       - name: Publish as a test build
-        if: env.FRO_LATEST
+        if: env.FRO_TEST
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="test-${GITHUB_RUN_NUMBER}"
           {
-            echo "Test build: the newest code of each original app with the FRo changes. Users do not get it until it is published (Actions > Publish FRo test build > Run workflow)."
+            if [ -n "$FRO_LATEST" ]; then what="the newest code of each original app"; else what="the tested commits of each original app (commit ${GITHUB_SHA})"; fi
+            echo "Test build: $what with the FRo changes. Users do not get it until it is published (Actions > Publish FRo test build > Run workflow)."
             echo
             cat artifacts/report-*/*.md 2>/dev/null
           } > notes.md
@@ -134,7 +138,7 @@ jobs:
             --title "FRo apps, test build ${GITHUB_RUN_NUMBER}" --notes-file notes.md
 
       - name: Publish
-        if: ${{ !env.FRO_LATEST }}
+        if: ${{ !env.FRO_TEST }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
