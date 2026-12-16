@@ -126,6 +126,8 @@ empty colour takes the theme's.
 - startButton: true
   $name: The taskbar's Start button opens FRo Start
   $description: Turn off when Windows' own Start menu is kept, or both open
+- winShiftS: true
+  $name: Win+Shift+S takes a screenshot with FRo Files
 - startButtonMouse: false
   $name: Catch Start button clicks with the mouse
   $description: Only when clicking Start does nothing. Adds a mouse hook, which games may feel
@@ -163,9 +165,11 @@ enum : UINT {
     WM_FRO_SETTINGS = WM_APP + 3,    // the mod's settings changed
     WM_FRO_APPS = WM_APP + 4,        // the app list was read again
     WM_FRO_QUIT = WM_APP + 5,
+    WM_FRO_SNIP = WM_APP + 6,        // Win+Shift+S
+    WM_FRO_BUTTONS = WM_APP + 7,     // the Start buttons were found again
 };
 
-enum : UINT_PTR { TIMER_ANIM = 1, TIMER_CARET = 2 };
+enum : UINT_PTR { TIMER_ANIM = 1, TIMER_CARET = 2, TIMER_CATCH = 3 };
 
 // ------------------------------------------------------------------ settings
 
@@ -191,7 +195,7 @@ struct Settings {
     bool showAllApps = true, showUserName = true, animation = true;
     std::wstring searchText;
     std::vector<std::wstring> pinned;
-    bool winKey = true, winS = true, startButton = true, startButtonMouse = false;
+    bool winKey = true, winS = true, winShiftS = true, startButton = true, startButtonMouse = false;
 };
 
 static D2D1_COLOR_F Rgba(UINT32 argb) {
@@ -293,6 +297,7 @@ static Settings LoadSettings() {
     s.winS = Wh_GetIntSetting(L"winS") != 0;
     s.startButton = Wh_GetIntSetting(L"startButton") != 0;
     s.startButtonMouse = Wh_GetIntSetting(L"startButtonMouse") != 0;
+    s.winShiftS = Wh_GetIntSetting(L"winShiftS") != 0;
     return s;
 }
 
@@ -1014,6 +1019,10 @@ static void OnKey(WPARAM vk) {
     }
 }
 
+static void UpdateCatchers();
+static void SyncCatchers();
+static void Snip();
+
 static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_PAINT: {
@@ -1032,6 +1041,7 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
         case WM_TIMER:
+            if (wp == TIMER_CATCH) { UpdateCatchers(); return 0; }
             if (wp == TIMER_ANIM) {
                 g_animStep++;
                 // ease out over ~120 ms
@@ -1071,6 +1081,8 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_CHAR: OnChar((wchar_t)wp); return 0;
         case WM_KEYDOWN: OnKey(wp); return 0;
         case WM_FRO_TOGGLE: Toggle(false); return 0;
+        case WM_FRO_SNIP: Hide(); Snip(); return 0;
+        case WM_FRO_BUTTONS: SyncCatchers(); return 0;
         case WM_FRO_SEARCH: if (!g_open) Open(true); return 0;
         case WM_FRO_SETTINGS: {
             {
@@ -1078,6 +1090,7 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 g_settings = LoadSettings();
             }
             PublishOptions(g_settings);
+            UpdateCatchers();
             MakeFormats();
             ApplyWindowLook();
             g_appsReadAt = 0;  // the icon sizes may have changed
@@ -1120,7 +1133,7 @@ static HHOOK g_kbHook, g_mouseHook;
 static DWORD g_hookThread;
 static bool g_winDown, g_winUsed;
 // what the hooks read, kept apart from g_lock so that no key or click waits on the menu
-static std::atomic<bool> g_optWinKey{true}, g_optWinS{true}, g_optStartButton{true}, g_optMouse{false};
+static std::atomic<bool> g_optWinKey{true}, g_optWinS{true}, g_optSnip{true}, g_optStartButton{true}, g_optMouse{false};
 static SRWLOCK g_rectLock = SRWLOCK_INIT;
 static std::vector<RECT> g_startRects;  // every taskbar's Start button, in screen pixels; g_rectLock
 static constexpr UINT WM_HOOK_MOUSE = WM_APP + 40;  // to the hook thread: put the mouse hook on or off
@@ -1128,6 +1141,7 @@ static constexpr UINT WM_HOOK_MOUSE = WM_APP + 40;  // to the hook thread: put t
 static void PublishOptions(const Settings& s) {
     g_optWinKey = s.winKey;
     g_optWinS = s.winS;
+    g_optSnip = s.winShiftS;
     g_optStartButton = s.startButton;
     bool mouse = s.startButton && s.startButtonMouse;
     if (g_optMouse.exchange(mouse) != mouse && g_hookThread) PostThreadMessageW(g_hookThread, WM_HOOK_MOUSE, 0, 0);
@@ -1147,15 +1161,19 @@ static void StartButtonPressed(const RECT& r) {
     PostMessage(g_wnd, WM_FRO_TOGGLE, 0, 0);
 }
 
-static void SendMask() {
-    // an unassigned key, pressed and let go while Win is down: Windows then sees Win used with another key, and
-    // letting go of Win opens nothing of its own
-    INPUT in[2]{};
-    in[0].type = in[1].type = INPUT_KEYBOARD;
+// An unassigned key, pressed and let go while Win is down: Windows then sees Win used with another key, and
+// letting go of Win opens nothing of its own (with Windows' Start menu removed it would show "Critical
+// Error"). winUp: the Win key let go, which the hook holds back, is sent after the mask
+static void SendMask(DWORD winUp = 0) {
+    INPUT in[3]{};
+    in[0].type = in[1].type = in[2].type = INPUT_KEYBOARD;
     in[0].ki.wVk = in[1].ki.wVk = 0xE8;
     in[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(2, in, sizeof(INPUT));
+    in[2].ki.wVk = (WORD)winUp;
+    in[2].ki.dwFlags = KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY;
+    SendInput(winUp ? 3 : 2, in, sizeof(INPUT));
 }
+static DWORD g_swallowUp;  // the key whose letting go is held back too, as its press was
 
 static LRESULT CALLBACK KeyboardHook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
@@ -1163,7 +1181,11 @@ static LRESULT CALLBACK KeyboardHook(int code, WPARAM wp, LPARAM lp) {
         bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
         bool injected = (k->flags & LLKHF_INJECTED) != 0;
         bool isWin = k->vkCode == VK_LWIN || k->vkCode == VK_RWIN;
-        bool winKey = g_optWinKey, winS = g_optWinS;
+        bool winKey = g_optWinKey, winS = g_optWinS, snip = g_optSnip;
+        if (!injected && !down && g_swallowUp && k->vkCode == g_swallowUp) {
+            g_swallowUp = 0;
+            return 1;
+        }
         if (!injected) {
             if (isWin) {
                 if (down) {
@@ -1171,15 +1193,19 @@ static LRESULT CALLBACK KeyboardHook(int code, WPARAM wp, LPARAM lp) {
                 } else if (g_winDown) {
                     g_winDown = false;
                     if (!g_winUsed && winKey) {
-                        SendMask();
+                        SendMask(k->vkCode);
                         PostMessage(g_wnd, WM_FRO_TOGGLE, 0, 0);
+                        return 1;
                     }
                 }
             } else if (g_winDown && down) {
                 g_winUsed = true;  // Win+something: that one's own
-                if (k->vkCode == 'S' && winS && !(GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
-                    !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000)) {
-                    PostMessage(g_wnd, WM_FRO_SEARCH, 0, 0);
+                bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                bool other = (GetAsyncKeyState(VK_CONTROL) & 0x8000) || (GetAsyncKeyState(VK_MENU) & 0x8000);
+                if (k->vkCode == 'S' && !other && (shift ? snip : winS)) {
+                    SendMask();
+                    g_swallowUp = 'S';
+                    PostMessage(g_wnd, shift ? WM_FRO_SNIP : WM_FRO_SEARCH, 0, 0);
                     return 1;
                 }
             }
@@ -1261,7 +1287,15 @@ struct InvokeHandler : IUIAutomationEventHandler, IUIAutomationPropertyChangedEv
 
 static std::atomic<bool> g_stopUia{false};
 
+// A Start button: its taskbar and where it is on it, so that it follows the taskbar (moved, hidden)
+struct StartButton {
+    HWND tray;
+    RECT rel;
+};
+static std::vector<StartButton> g_found;  // g_rectLock
+
 static void UiaThread() {
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IUIAutomation* uia = nullptr;
     if (FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia)))) {
@@ -1272,10 +1306,12 @@ static void UiaThread() {
     auto* handler = new InvokeHandler();
     std::vector<HWND> watched;
     std::vector<IUIAutomationElement*> buttons;
+    std::vector<HWND> buttonTrays;
     auto unwatch = [&] {
         uia->RemoveAllEventHandlers();
         for (auto* b : buttons) b->Release();
         buttons.clear();
+        buttonTrays.clear();
         watched.clear();
     };
     while (!g_stopUia) {
@@ -1304,31 +1340,217 @@ static void UiaThread() {
                 bool toggled = SUCCEEDED(uia->AddPropertyChangedEventHandlerNativeArray(
                     button, TreeScope_Element, nullptr, handler, &toggle, 1));
                 buttons.push_back(button);
+                buttonTrays.push_back(t);
                 (void)invoked; (void)toggled;
             }
             if (cond) cond->Release();
             watched = trays;
             Wh_Log(L"watching %d Start button(s)", (int)buttons.size());
         }
-        // where the buttons are now (a taskbar moved or resized), for the placement and the mouse hook
-        std::vector<RECT> rects;
-        for (auto* b : buttons) {
-            RECT r{};
-            if (SUCCEEDED(b->get_CurrentBoundingRectangle(&r)) && r.right > r.left) rects.push_back(r);
+        // where the buttons are on their taskbars now (a taskbar resized, its icons centered or not)
+        std::vector<StartButton> found;
+        for (size_t i = 0; i < buttons.size(); i++) {
+            RECT r{}, tr{};
+            if (SUCCEEDED(buttons[i]->get_CurrentBoundingRectangle(&r)) && r.right > r.left &&
+                GetWindowRect(buttonTrays[i], &tr)) {
+                OffsetRect(&r, -tr.left, -tr.top);
+                found.push_back({buttonTrays[i], r});
+            }
         }
-        if (!rects.empty()) {
-            std::lock_guard<std::mutex> l(g_lock);
-            if (g_startButtonAt.right <= g_startButtonAt.left) g_startButtonAt = rects[0];
-        }
+        bool changed;
         AcquireSRWLockExclusive(&g_rectLock);
-        g_startRects = std::move(rects);
+        changed = found.size() != g_found.size() ||
+                  !std::equal(found.begin(), found.end(), g_found.begin(), [](const StartButton& a, const StartButton& b) {
+                      return a.tray == b.tray && EqualRect(&a.rel, &b.rel);
+                  });
+        if (changed) g_found = std::move(found);
         ReleaseSRWLockExclusive(&g_rectLock);
+        if (changed && g_wnd) PostMessage(g_wnd, WM_FRO_BUTTONS, 0, 0);
         for (int i = 0; i < 50 && !g_stopUia; i++) Sleep(100);
     }
     unwatch();
     handler->Release();
     uia->Release();
     CoUninitialize();
+}
+
+// ------------------------------------------------------------------ the Start button catchers
+
+// A window of FRo Start that no one sees, over each Start button: a click there is FRo Start's, and never
+// reaches Explorer, which with Windows' Start menu removed shows "Critical Error" for it. It takes no
+// mouse hook, so nothing is added to the path of the mouse. It is put away when the taskbar is hidden
+// (auto-hide) or a full-screen program covers its screen (games), so that it never takes their clicks.
+struct Catcher {
+    HWND tray, wnd;
+    RECT rel;
+};
+static std::vector<Catcher> g_catchers;  // the UI thread's
+static HWINEVENTHOOK g_fgHook;
+static constexpr WCHAR kCatcherClass[] = L"FRoStartButton";
+
+static bool CoversScreen(HWND w, HMONITOR mon) {
+    if (!w || !IsWindowVisible(w) || IsIconic(w)) return false;
+    WCHAR cls[64];
+    GetClassNameW(w, cls, ARRAYSIZE(cls));
+    if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"Shell_TrayWnd") ||
+        !wcscmp(cls, L"Shell_SecondaryTrayWnd") || !wcscmp(cls, L"FRoStart") || !wcscmp(cls, kCatcherClass))
+        return false;
+    MONITORINFO mi{sizeof(mi)};
+    RECT r;
+    if (!GetMonitorInfoW(mon, &mi) || !GetWindowRect(w, &r)) return false;
+    return r.left <= mi.rcMonitor.left && r.top <= mi.rcMonitor.top && r.right >= mi.rcMonitor.right &&
+           r.bottom >= mi.rcMonitor.bottom;
+}
+
+static bool IsAbove(HWND a, HWND b) {
+    // whether a is above b in the z-order
+    for (HWND w = GetWindow(b, GW_HWNDPREV); w; w = GetWindow(w, GW_HWNDPREV))
+        if (w == a) return true;
+    return false;
+}
+
+static void UpdateCatchers() {
+    bool on = g_optStartButton && !g_optMouse;
+    HWND fg = GetForegroundWindow();
+    std::vector<RECT> rects;
+    for (auto& c : g_catchers) {
+        RECT tr{}, r = c.rel;
+        bool show = on && IsWindow(c.tray) && IsWindowVisible(c.tray) && GetWindowRect(c.tray, &tr);
+        if (show) {
+            OffsetRect(&r, tr.left, tr.top);
+            HMONITOR mon = MonitorFromRect(&tr, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{sizeof(mi)};
+            GetMonitorInfoW(mon, &mi);
+            RECT vis;
+            // auto-hide: the taskbar slid mostly off its screen
+            show = IntersectRect(&vis, &r, &mi.rcMonitor) &&
+                   (vis.right - vis.left) * (vis.bottom - vis.top) * 2 >= (r.right - r.left) * (r.bottom - r.top) &&
+                   !CoversScreen(fg, mon);
+        }
+        if (show) {
+            rects.push_back(r);
+            RECT now;
+            GetWindowRect(c.wnd, &now);
+            if (!IsWindowVisible(c.wnd) || !EqualRect(&now, &r) || IsAbove(c.tray, c.wnd))
+                SetWindowPos(c.wnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                             SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        } else if (IsWindowVisible(c.wnd)) {
+            ShowWindow(c.wnd, SW_HIDE);
+        }
+    }
+    // the mouse hook, when it is the one on, and the placement go by the same rectangles
+    if (g_optMouse) {
+        rects.clear();
+        for (auto& c : g_catchers) {
+            RECT tr{}, r = c.rel;
+            if (IsWindow(c.tray) && GetWindowRect(c.tray, &tr)) { OffsetRect(&r, tr.left, tr.top); rects.push_back(r); }
+        }
+    }
+    if (!rects.empty()) {
+        std::lock_guard<std::mutex> l(g_lock);
+        if (g_startButtonAt.right <= g_startButtonAt.left) g_startButtonAt = rects[0];
+    }
+    AcquireSRWLockExclusive(&g_rectLock);
+    g_startRects = std::move(rects);
+    ReleaseSRWLockExclusive(&g_rectLock);
+}
+
+static LRESULT CALLBACK CatcherProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+        case WM_NCHITTEST: return HTCLIENT;
+        case WM_LBUTTONUP: {
+            RECT r;
+            GetWindowRect(w, &r);
+            g_lastButton = 0;
+            StartButtonPressed(r);
+            return 0;
+        }
+        case WM_RBUTTONUP: {
+            // the Start button's own right-click menu (Win+X), from Explorer
+            INPUT in[4]{};
+            for (auto& i : in) i.type = INPUT_KEYBOARD;
+            in[0].ki.wVk = VK_LWIN;
+            in[1].ki.wVk = 'X';
+            in[2].ki.wVk = 'X'; in[2].ki.dwFlags = KEYEVENTF_KEYUP;
+            in[3].ki.wVk = VK_LWIN; in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+            SendInput(4, in, sizeof(INPUT));
+            return 0;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            BeginPaint(w, &ps);
+            EndPaint(w, &ps);
+            return 0;
+        }
+    }
+    return DefWindowProcW(w, msg, wp, lp);
+}
+
+static void CALLBACK ForegroundChanged(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+    UpdateCatchers();
+}
+
+static void SyncCatchers() {
+    std::vector<StartButton> found;
+    AcquireSRWLockShared(&g_rectLock);
+    found = g_found;
+    ReleaseSRWLockShared(&g_rectLock);
+    for (auto& c : g_catchers) DestroyWindow(c.wnd);
+    g_catchers.clear();
+    for (auto& b : found) {
+        HWND w = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, kCatcherClass,
+                                 L"FRo Start", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!w) continue;
+        SetLayeredWindowAttributes(w, 0, 1, LWA_ALPHA);  // drawn, so it takes clicks; seen by no one
+        g_catchers.push_back({b.tray, w, b.rel});
+    }
+    UpdateCatchers();
+}
+
+static void StartCatchers() {
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.lpfnWndProc = CatcherProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    wc.lpszClassName = kCatcherClass;
+    RegisterClassExW(&wc);
+    g_fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, ForegroundChanged, 0, 0,
+                               WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    SetTimer(g_wnd, TIMER_CATCH, 250, nullptr);
+}
+
+static void StopCatchers() {
+    if (g_fgHook) UnhookWinEvent(g_fgHook);
+    for (auto& c : g_catchers) DestroyWindow(c.wnd);
+    g_catchers.clear();
+}
+
+// ------------------------------------------------------------------ Win+Shift+S
+
+// The screenshot is FRo Files' own ("FRoFiles.exe --snip"); FRo Start only starts it
+static ULONGLONG g_snipAt;
+static void Snip() {
+    ULONGLONG now = GetTickCount64();
+    if (now - g_snipAt < 800) return;
+    g_snipAt = now;
+    WCHAR local[MAX_PATH], pf[MAX_PATH];
+    std::vector<std::wstring> cands;
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) cands.push_back(std::wstring(local) + L"\\Programs\\FRo Files\\FRoFiles.exe");
+    if (GetEnvironmentVariableW(L"ProgramFiles", pf, MAX_PATH)) cands.push_back(std::wstring(pf) + L"\\FRo Files\\FRoFiles.exe");
+    for (auto& exe : cands) {
+        if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        AllowSetForegroundWindow(ASFW_ANY);
+        SHELLEXECUTEINFOW sei{sizeof(sei)};
+        sei.fMask = SEE_MASK_FLAG_NO_UI;
+        sei.lpFile = exe.c_str();
+        sei.lpParameters = L"--snip";
+        sei.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&sei)) Wh_Log(L"screenshot: %u", GetLastError());
+        return;
+    }
+    Wh_Log(L"screenshot: FRo Files is not installed");
 }
 
 // ------------------------------------------------------------------ the process
@@ -1383,6 +1605,7 @@ static void UiThread() {
     ApplyWindowLook();
     StartReadingApps();
 
+    StartCatchers();
     g_hook = std::thread(HookThread);
     g_uia = std::thread(UiaThread);
 
@@ -1392,6 +1615,7 @@ static void UiThread() {
         DispatchMessageW(&msg);
     }
 
+    StopCatchers();
     if (g_hookThread) PostThreadMessageW(g_hookThread, WM_QUIT, 0, 0);
     if (g_hook.joinable()) g_hook.join();
     g_stopUia = true;
