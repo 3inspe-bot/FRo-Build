@@ -1,6 +1,10 @@
 # Builds the six FRo apps from their original source with the FRo patches, then
 # publishes them as one release (FRo-<App>.zip each), which the F4RIS playbook
 # installs from: https://github.com/3inspe-bot/FRo-Build/releases/latest
+#
+# Run by hand (Actions > Build FRo apps > Run workflow), it can take the newest code
+# of each original instead: that build is published as a test release, which users
+# do not get until it is published with "Publish FRo test build".
 name: Build FRo apps
 
 on:
@@ -8,13 +12,24 @@ on:
     branches: [main]
     paths: ['patches/**', 'build/**', 'installer/**', '.github/workflows/**']
   workflow_dispatch:
+    inputs:
+      source:
+        description: 'Code of the original apps'
+        type: choice
+        default: 'latest: newest code, as a test build'
+        options:
+          - 'latest: newest code, as a test build'
+          - 'pinned: the tested commits'
 
 permissions:
   contents: read
 
 concurrency:
-  group: build
+  group: build-${{ startsWith(inputs.source, 'latest') && 'latest' || 'pinned' }}
   cancel-in-progress: true
+
+env:
+  FRO_LATEST: ${{ startsWith(inputs.source, 'latest') && '1' || '' }}
 
 jobs:
   build:
@@ -58,7 +73,19 @@ jobs:
         uses: NuGet/setup-nuget@v2
 
       - name: Build
-        run: ./build/FRo-Build.ps1 -App ${{ matrix.app }} -Out out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:FRO_LATEST) { ./build/FRo-Build.ps1 -App ${{ matrix.app }} -Out out -Latest }
+          else { ./build/FRo-Build.ps1 -App ${{ matrix.app }} -Out out }
+
+      - if: always() && env.FRO_LATEST
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.app }}
+          path: out/reports
+          if-no-files-found: ignore
+          retention-days: 30
 
       - uses: actions/upload-artifact@v4
         with:
@@ -92,7 +119,22 @@ jobs:
           (cd dist && sha256sum *.zip > SHA256SUMS.txt)
           ls -la dist
 
+      - name: Publish as a test build
+        if: env.FRO_LATEST
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="test-${GITHUB_RUN_NUMBER}"
+          {
+            echo "Test build: the newest code of each original app with the FRo changes. Users do not get it until it is published (Actions > Publish FRo test build > Run workflow)."
+            echo
+            cat artifacts/report-*/*.md 2>/dev/null
+          } > notes.md
+          gh release create "$tag" dist/* --prerelease --latest=false \
+            --title "FRo apps, test build ${GITHUB_RUN_NUMBER}" --notes-file notes.md
+
       - name: Publish
+        if: ${{ !env.FRO_LATEST }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

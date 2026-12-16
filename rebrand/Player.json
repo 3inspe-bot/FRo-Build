@@ -1,0 +1,29 @@
+{
+ "app": "Player",
+ "old": "screenbox|tung h\\.",
+ "sweep": [
+  "Screenbox/Strings/**/*.resw"
+ ],
+ "rules": [
+  [
+   "Screenbox-nak",
+   "FRo Player-nak"
+  ],
+  [
+   "Screenboxilla",
+   "FRo Playerilla"
+  ],
+  [
+   "Screenboxiin",
+   "FRo Playeriin"
+  ],
+  [
+   "Screenbox_",
+   "FRoPlayer_"
+  ],
+  [
+   "Screenbox",
+   "FRo Player"
+  ]
+ ]
+}

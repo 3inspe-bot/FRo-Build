@@ -1,0 +1,11 @@
+{
+ "app": "Photos",
+ "old": "imageglass",
+ "sweep": [],
+ "rules": [
+  [
+   "ImageGlass.exe",
+   "FRoPhotos.exe"
+  ]
+ ]
+}

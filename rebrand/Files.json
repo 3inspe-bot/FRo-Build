@@ -1,0 +1,91 @@
+{
+ "app": "Files",
+ "old": "rustyfiles|directlook|gelen medya",
+ "sweep": [],
+ "rules": [
+  [
+   "rustyfiles-shellguard-escape",
+   "FRoFiles-ShellGuard-escape"
+  ],
+  [
+   "rustyfiles_dialog.dll.part",
+   "frofiles_dialog.dll.part"
+  ],
+  [
+   "rustyfiles-shellguard.exe",
+   "FRoFiles-ShellGuard.exe"
+  ],
+  [
+   "rustyfiles-elevated.exe",
+   "FRoFiles-Elevated.exe"
+  ],
+  [
+   "rustyfiles_dialog.dll-",
+   "frofiles_dialog.dll-"
+  ],
+  [
+   "rustyfiles_dialog.old-",
+   "frofiles_dialog.old-"
+  ],
+  [
+   "rustyfiles-shellguard",
+   "FRoFiles-ShellGuard"
+  ],
+  [
+   "rustyfiles_dialog.dll",
+   "frofiles_dialog.dll"
+  ],
+  [
+   "rustyfiles_dialog.so",
+   "frofiles_dialog.so"
+  ],
+  [
+   "rustyfiles-elevated",
+   "FRoFiles-Elevated"
+  ],
+  [
+   "rustyfiles-exe.txt",
+   "frofiles-exe.txt"
+  ],
+  [
+   "rustyfiles.Archive",
+   "FRoFiles.Archive"
+  ],
+  [
+   "rustyfiles.log.old",
+   "FRoFiles.log.old"
+  ],
+  [
+   "rustyfiles-helper",
+   "FRo Files Helper"
+  ],
+  [
+   "rustyfiles_dialog",
+   "frofiles_dialog"
+  ],
+  [
+   "rustyfiles.log-",
+   "FRoFiles.log-"
+  ],
+  [
+   "directlook.exe",
+   "FRoLook.exe"
+  ],
+  [
+   "rustyfiles.exe",
+   "FRoFiles.exe"
+  ],
+  [
+   "rustyfiles.lnk",
+   "FRo Files.lnk"
+  ],
+  [
+   "rustyfiles.log",
+   "FRoFiles.log"
+  ],
+  [
+   "DirectLook",
+   "FRo Look"
+  ]
+ ]
+}

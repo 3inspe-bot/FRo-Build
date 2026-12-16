@@ -27,6 +27,31 @@ The FRo apps by F4RIS, built on GitHub from the original source of each app with
   powershell -ExecutionPolicy Bypass -File FRo-Install.ps1 -Apps Notes,Player
   ```
 
+## Updating to the newest code of the originals
+
+1. **Actions › Build FRo apps › Run workflow**, with *latest*. Each app's newest code is
+   taken, the FRo changes are put on it (`build/FRo-Rebrand.ps1`) and it is built.
+2. The result is a **test release** (`test-<n>`, a pre-release): the playbook does not
+   install it. Its notes say, for each app, how many new commits it has, where the
+   original and FRo changed the same lines, and which new texts got FRo names.
+3. Try it (`FRo-Install.ps1 -From` a folder with its zips, or download them by hand).
+4. **Actions › Publish FRo test build › Run workflow**: it becomes the latest release,
+   and the playbook installs it from then on.
+
+How the FRo changes are put on new code: the patch goes on the commit it was made on,
+then the original's newest commit is merged in. Where both changed the same lines, the
+original's new lines are taken and the FRo names put in them with `rebrand/<App>.json`
+(made from the patches by `tools/gen-rules.py`). New lines of the original get the FRo
+names too: language texts, and file and module names in code (argus.exe, rustyfiles_dialog).
+A name the patch left on purpose is in an old line, and stays.
+
+### بالعربي
+
+1. ادخل **Actions** ثم **Build FRo apps** ثم **Run workflow** واختر *latest*.
+2. يطلع **إصدار تجريبي** (test) ما يوصل للناس، وفيه تقرير لكل برنامج.
+3. جربه في الـ VM.
+4. إذا تمام: **Actions** ثم **Publish FRo test build** ثم **Run workflow**، ويصير هو اللي يثبته الـ playbook.
+
 ## Licenses
 
 Each app keeps its own license and its original copyright notices. The source of every build

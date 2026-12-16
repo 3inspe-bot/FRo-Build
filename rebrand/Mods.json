@@ -1,0 +1,174 @@
+{
+ "app": "Mods",
+ "old": "windhawk|ramen software",
+ "sweep": [
+  "src/windhawk-frontend/apps/windhawk-frontend/src/locales/**/*.json",
+  "src/windhawk/app/rsrc.rc"
+ ],
+ "rules": [
+  [
+   "Windhawk-Engine-Protokollierung",
+   "FRo Mods-Engine-Protokollierung"
+  ],
+  [
+   "Windhawk-loggningsdetaljniv",
+   "FRo Mods-loggningsdetaljniv"
+  ],
+  [
+   "Windhawk-Protokollierung",
+   "FRo Mods-Protokollierung"
+  ],
+  [
+   "Windhawk-brukerdataene",
+   "FRo Mods-brukerdataene"
+  ],
+  [
+   "Windhawk-endringslogg",
+   "FRo Mods-endringslogg"
+  ],
+  [
+   "Windhawk-fellesskapet",
+   "FRo Mods-fellesskapet"
+  ],
+  [
+   "msdia140_windhawk.dll",
+   "msdia140_fromods.dll"
+  ],
+  [
+   "windhawk-mod-shim.dll",
+   "FRoMods-Shim.dll"
+  ],
+  [
+   "Windhawk-Neuigkeiten",
+   "FRo Mods-Neuigkeiten"
+  ],
+  [
+   "symsrv_windhawk.dll",
+   "symsrv_fromods.dll"
+  ],
+  [
+   "Windhawk-Community",
+   "FRo Mods-Community"
+  ],
+  [
+   "Windhawk-oppsettet",
+   "FRo Mods-oppsettet"
+  ],
+  [
+   "Windhawk-serveren",
+   "FRo Mods-serveren"
+  ],
+  [
+   "windhawk-core.dll",
+   "FRoMods-Core.dll"
+  ],
+  [
+   "Windhawk-Version",
+   "FRo Mods-Version"
+  ],
+  [
+   "Windhawk-motoren",
+   "FRo Mods-motoren"
+  ],
+  [
+   "Windhawk-motorns",
+   "FRo Mods-motorns"
+  ],
+  [
+   "Windhawk-nyheter",
+   "FRo Mods-nyheter"
+  ],
+  [
+   "Windhawk-servern",
+   "FRo Mods-servern"
+  ],
+  [
+   "Windhawk-version",
+   "FRo Mods-version"
+  ],
+  [
+   "WindhawkSessions",
+   "FRoModsSessions"
+  ],
+  [
+   "windhawk-cli.exe",
+   "FRoMods-CLI.exe"
+  ],
+  [
+   "WINDHAWK-UI.EXE",
+   "FROMODS-UI.EXE"
+  ],
+  [
+   "Windhawk-Server",
+   "FRo Mods-Server"
+  ],
+  [
+   "Windhawk-moddar",
+   "FRo Mods-moddar"
+  ],
+  [
+   "windhawk-ui.exe",
+   "FRoMods-UI.exe"
+  ],
+  [
+   "Windhawk-motor",
+   "FRo Mods-motor"
+  ],
+  [
+   "Windhawk-Mods",
+   "FRo Mods-Mods"
+  ],
+  [
+   "Windhawk-mods",
+   "FRo Mods-mods"
+  ],
+  [
+   "Windhawk-dan",
+   "FRo Mods-dan"
+  ],
+  [
+   "Windhawk.exe",
+   "FRoMods.exe"
+  ],
+  [
+   "Windhawk.lnk",
+   "FRo Mods.lnk"
+  ],
+  [
+   "windhawk.dll",
+   "FRo-Mods.dll"
+  ],
+  [
+   "windhawk.exe",
+   "FRoMods.exe"
+  ],
+  [
+   "windhawk.ini",
+   "FRoMods.ini"
+  ],
+  [
+   "windhawk.lib",
+   "FRo-Mods.lib"
+  ],
+  [
+   "-Windhawk",
+   "-FRo Mods"
+  ],
+  [
+   "Windhawk-",
+   "FRo Mods-"
+  ],
+  [
+   "Windhawka",
+   "FRo Mods"
+  ],
+  [
+   "Windhawku",
+   "FRo Mods"
+  ],
+  [
+   "Windhawk",
+   "FRo Mods"
+  ]
+ ]
+}

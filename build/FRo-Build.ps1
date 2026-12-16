@@ -13,12 +13,17 @@
     Mods      the FRo Mods folder as installed (FRoMods.exe, Engine\, Compiler\, ModsRuntime\ ...)
 
     pwsh build/FRo-Build.ps1 -App Photos -Out out
+
+  With -Latest it takes the newest code of the original instead of the pinned commit
+  and puts the FRo changes on it with build\FRo-Rebrand.ps1, which writes what it did
+  to <Out>\reports\<App>.md.
 #>
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('TManager', 'Files', 'Photos', 'Notes', 'Player', 'Mods')]
     [string]$App,
-    [string]$Out = 'out'
+    [string]$Out = 'out',
+    [switch]$Latest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,6 +46,15 @@ $Repos = @{
 # The parts of FRo Mods whose source is not public (the compiler, the mod hosts, the mod
 # runtime and Microsoft's symbol DLLs) come from the official installer of the same version
 $ModsUpstream = 'https://github.com/ramensoftware/windhawk/releases/download/2.0.0-beta.1/windhawk_setup.exe'
+if ($Latest -and $App -eq 'Mods') {
+    # with the newest code, the parts of the newest official release (beta ones included)
+    $h = @{ 'User-Agent' = 'FRo-Build' }
+    if ($env:GITHUB_TOKEN) { $h.Authorization = "Bearer $env:GITHUB_TOKEN" }
+    $rel = Invoke-RestMethod -Headers $h -Uri 'https://api.github.com/repos/ramensoftware/windhawk/releases?per_page=10' |
+        Where-Object { -not $_.draft -and ($_.assets.name -contains 'windhawk_setup.exe') } | Select-Object -First 1
+    if ($rel) { $ModsUpstream = ($rel.assets | Where-Object name -eq 'windhawk_setup.exe').browser_download_url }
+    Write-Host "Ready-made FRo Mods parts from $ModsUpstream"
+}
 
 function Run([string]$Exe, [object[]]$A = @()) {
     Write-Host ("> {0} {1}" -f $Exe, ($A -join ' ')) -ForegroundColor DarkGray
@@ -57,6 +71,14 @@ function Try-Run([string]$Exe, [object[]]$A = @()) {
 function Get-Source([string]$Key) {
     $r = $Repos[$Key]
     $dir = Join-Path $Src $Key
+    if ($Latest) {
+        # the whole history: the merge needs the pinned commit and everything after it
+        if (-not (Test-Path (Join-Path $dir '.git'))) { Run git @('-c', 'core.autocrlf=false', 'clone', '--no-checkout', $r.Url, $dir) }
+        Run git @('-C', $dir, 'config', 'core.autocrlf', 'false')
+        $report = Join-Path ([IO.Path]::GetFullPath((Join-Path $Root $Out))) "reports\$Key.md"
+        & (Join-Path $PSScriptRoot 'FRo-Rebrand.ps1') -App $Key -Dir $dir -Pin $r.Commit -Patch (Join-Path $Root "patches\$($r.Patch)") -Report $report
+        return $dir
+    }
     if (-not (Test-Path (Join-Path $dir '.git'))) {
         Run git @('-c', 'core.autocrlf=false', 'clone', '--filter=blob:none', '--no-checkout', $r.Url, $dir)
     }

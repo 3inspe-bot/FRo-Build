@@ -1,0 +1,45 @@
+{
+ "app": "Notes",
+ "old": "notepads|jackie liu",
+ "sweep": [
+  "src/Notepads/Strings/**/*.resw"
+ ],
+ "rules": [
+  [
+   "Notepads-sovelluksella",
+   "FRo Notes-sovelluksella"
+  ],
+  [
+   "Notepads-sovelluksen",
+   "FRo Notes-sovelluksen"
+  ],
+  [
+   "Notepads-nek.",
+   "FRo Notes-nek."
+  ],
+  [
+   "Notepads.exe",
+   "FRoNotes.exe"
+  ],
+  [
+   "Notepadsissa",
+   "FRo Notesissa"
+  ],
+  [
+   "Notepads-el",
+   "FRo Notes-el"
+  ],
+  [
+   "Notepads-u.",
+   "FRo Notes-u."
+  ],
+  [
+   "Notepads-",
+   "FRo Notes-"
+  ],
+  [
+   "Notepads",
+   "FRo Notes"
+  ]
+ ]
+}

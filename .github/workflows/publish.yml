@@ -1,0 +1,31 @@
+# Publishes a test build (made by "Build FRo apps" with the newest code) after it was
+# tried: it becomes the latest release, which the F4RIS playbook installs.
+name: Publish FRo test build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Test build to publish, e.g. test-12 (empty: the newest one)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$TAG" ]; then
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select(.prerelease and (.tag_name | startswith("test-")))][0].tag_name')
+          fi
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then echo "No test build to publish"; exit 1; fi
+          n=${TAG#test-}
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --prerelease=false --latest --title "FRo apps, build $n (newest original code)"
+          echo "Published $TAG: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
