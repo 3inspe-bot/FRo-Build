@@ -555,7 +555,6 @@ $Install.Photos = {
     $exe = Join-Path $dest 'FRoPhotos.exe'
     if (-not (Test-Path $exe)) { throw 'FRoPhotos.exe is missing from the build' }
     New-Shortcut (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Photos.lnk') $exe $dest
-    New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'FRo Photos.lnk') $exe $dest
 
     # Settings > Apps entry
     $un = Join-Path $dest 'Uninstall-FRo.ps1'
@@ -715,7 +714,6 @@ $Install.Mods = {
     Set-ItemProperty $key UninstallString "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$un`" -App Mods"
 
     New-Shortcut (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Mods.lnk') $exe $ModsHome
-    New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'FRo Mods.lnk') $exe $ModsHome
 
     # Mods that an earlier FRo Mods downloaded still name the engine windhawk.dll and never loaded
     Repair-ModImports (Join-Path $ModsData 'Engine\Mods')
