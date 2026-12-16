@@ -391,11 +391,13 @@ function Set-StartMod {
     if (-not (Test-Path $src)) { throw 'mods\fro-start.wh.cpp is missing' }
     $cli = Join-Path $ModsHome 'FRoMods-CLI.exe'
     if (-not (Test-Path $cli)) { throw 'FRoMods-CLI.exe is missing from the build' }
-    Install-ModsCompiler
     $a = @('--quiet', 'mod', 'install', '--file', $src)
     if (-not (Test-WindowsStartGone)) {
-        if (-not (Test-Path $StartModKey) -or (Get-ItemProperty $StartModKey -ErrorAction SilentlyContinue).Disabled -eq 1) { $a += '--disabled' }
+        # Windows' Start menu and Search are kept: FRo Start is not needed, and neither is its compiler,
+        # unless the user had it on before
+        if (-not (Test-StartModOn)) { Say '      FRo Start: not installed (the Windows Start menu and Search are kept)' 'DarkGray'; return }
     }
+    Install-ModsCompiler
     Run $cli $a
     if (-not (Test-Path $StartModKey)) { throw 'FRoMods-CLI did not install it' }
     if ($a -contains '--disabled') {
