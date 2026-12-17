@@ -15,6 +15,7 @@
 
     powershell -ExecutionPolicy Bypass -File FRo-Install.ps1
     ... -Apps Notes,Player     only these apps
+    ... -NoMods                every app but FRo Mods
     ... -From C:\builds        use FRo-<App>.zip files from a folder instead of downloading
 
   Needs internet (about 400 MB) unless -From is given. Log: C:\FRo\logs
@@ -22,6 +23,7 @@
 param(
     [ValidateSet('TManager', 'Files', 'Photos', 'Notes', 'Player', 'Mods')]
     [string[]]$Apps,
+    [switch]$NoMods,
     [string]$From,
     [string]$Release = 'https://github.com/3inspe-bot/FRo-Build/releases/latest/download'
 )
@@ -57,6 +59,8 @@ if (-not $Apps) {
     else { $Apps = @($Names.Keys) }
 }
 $Apps = @($Names.Keys | Where-Object { $Apps -contains $_ })   # fixed order
+# -NoMods: FRo Mods left out (the playbook's FRo Mods box unticked, e.g. a Windows with StartAllBack)
+if ($NoMods) { $Apps = @($Apps | Where-Object { $_ -ne 'Mods' }) }
 
 # ------------------------------------------------------------------ helpers
 function Say([string]$m, [string]$c = 'Gray') { Write-Host $m -ForegroundColor $c }
