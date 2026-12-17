@@ -8123,12 +8123,45 @@ index 6596d18c..f07f6905 100644
  }
  
  fn toast_question(q: &Question, cx: &App) -> bool {
+diff --git a/crates/rf-app/src/folder_view.rs b/crates/rf-app/src/folder_view.rs
+index 428a895e..c082f175 100644
+--- a/crates/rf-app/src/folder_view.rs
++++ b/crates/rf-app/src/folder_view.rs
+@@ -1934,6 +1934,7 @@ impl FolderView {
+             Location::Shell { .. } => L::Usb,
+             Location::DiskUsage(_) => L::ChartPie,
+             Location::Downloads => L::ArrowDownToLine,
++            Location::FroTools => L::Sparkles,
+             Location::Path(p) if rf_win::network::server_root(p).is_some() => L::Server,
+             // the archive itself or a folder inside it (name check only: no disk access here, not even for a `.001` name)
+             Location::Path(p) if crate::archive_view::is_browsable_path_by_name(p) => L::FileArchive,
+@@ -7571,7 +7572,7 @@ impl FolderView {
+             return;
+         }
+         let handle = match self.location() {
+-            Location::Settings => self.settings_scroll.clone(),
++            Location::Settings | Location::FroTools => self.settings_scroll.clone(),
+             Location::Home | Location::DiskUsage(_) | Location::Downloads | Location::RecycleBin => return,
+             _ if self.view_mode == ViewMode::Columns => return,
+             _ => self.scroll.0.borrow().base_handle.clone(),
+@@ -11521,6 +11522,11 @@ impl Render for FolderView {
+                 let rv = self.bin_view(cx);
+                 self.wrap_nav_anim(div().size_full().child(rv).into_any_element(), true)
+             }
++            // FRo: Apps and cleanup, a page of its own (its scroll is Settings': the two are never shown in one tab at once)
++            Location::FroTools => {
++                let page = crate::fro_tools::page(&p, window, cx, &self.settings_scroll);
++                self.wrap_nav_anim(page, true)
++            }
+             _ => self.render_details(&p, window, cx),
+         };
+         div()
 diff --git a/crates/rf-app/src/fro_tools.rs b/crates/rf-app/src/fro_tools.rs
 new file mode 100644
-index 00000000..17c0c860
+index 00000000..dbfc94ae
 --- /dev/null
 +++ b/crates/rf-app/src/fro_tools.rs
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,602 @@
 +//! FRo: Settings -> Uygulamalar ve temizlik. Two pages in FRo Files' own look: the installed apps, each with Kaldır (its own
 +//! uninstaller, or the package manager for a Store app, then an offer to send the folder it left behind to the Recycle Bin), and the
 +//! cleanup (temporary files, caches, error reports, Update's downloads, the Recycle Bin), each spot measured and cleaned on its own.
@@ -8142,7 +8175,7 @@ index 00000000..17c0c860
 +use gpui_kit::component::{Icon, h_flex, v_flex};
 +use gpui_kit::prelude::FluentBuilder as _;
 +use gpui_kit::*;
-+use rf_win::fro_apps::{self, App as InstalledApp, Outcome};
++use rf_win::fro_apps::{self, App as InstalledApp, LeftKind, Leftover, Outcome};
 +use rf_win::fro_clean::{self, Cleaned, Measure, Spot};
 +
 +use crate::settings_view::{button, card_body, collecting, section, shell};
@@ -8163,6 +8196,26 @@ index 00000000..17c0c860
 +    measuring: HashSet<Spot>,
 +    cleaning: HashSet<Spot>,
 +    measured_once: bool,
++    /// Which half of the page of its own (`Location::FroTools`) is shown.
++    view: View,
++    /// That page's search box over the apps (made with the page: it needs the window).
++    search: Option<Entity<gpui_kit::component::input::InputState>>,
++    /// What the last removed app left behind, each with whether it is picked to go.
++    review: Option<Review>,
++}
++
++/// The leftovers of an app just removed, shown above the list until they are removed or kept.
++struct Review {
++    app: String,
++    items: Vec<(Leftover, bool)>,
++    working: bool,
++}
++
++#[derive(Clone, Copy, Default, PartialEq, Eq)]
++enum View {
++    #[default]
++    Apps,
++    Cleanup,
 +}
 +
 +impl Global for Tools {}
@@ -8207,11 +8260,10 @@ index 00000000..17c0c860
 +    }
 +}
 +
-+fn remove(app: InstalledApp, window: &mut Window, cx: &mut App) {
++fn remove(app: InstalledApp, _window: &mut Window, cx: &mut App) {
 +    if tools(cx).removing.is_some() {
 +        return;
 +    }
-+    let handle = window.window_handle();
 +    {
 +        let st = tools(cx);
 +        st.removing = Some((app.name.clone(), app.version.clone()));
@@ -8220,50 +8272,138 @@ index 00000000..17c0c860
 +    cx.refresh_windows();
 +    cx.spawn(async move |cx| {
 +        let a = app.clone();
-+        let (outcome, left) = cx
++        let (outcome, list, left) = cx
 +            .background_spawn(async move {
 +                let o = fro_apps::remove(&a);
-+                let left = if o == Outcome::Removed { fro_apps::leftover(&a) } else { None };
-+                (o, left)
++                let list = fro_apps::list();
++                // what it left (its folders and keys, looked for by its names; the apps still installed keep theirs)
++                let left = if o == Outcome::Removed { fro_apps::deep_leftovers(&a, &list) } else { Vec::new() };
++                (o, list, left)
 +            })
 +            .await;
-+        let list = cx.background_spawn(async { fro_apps::list() }).await;
 +        cx.update(|cx| {
 +            let st = tools(cx);
 +            st.removing = None;
-+            st.note = Some(outcome_text(&app.name, &outcome));
 +            st.apps = Some(list);
++            if left.is_empty() {
++                st.note = Some(if outcome == Outcome::Removed {
++                    format!("{} · {}", outcome_text(&app.name, &outcome), t!("geride bir şey kalmadı"))
++                } else {
++                    outcome_text(&app.name, &outcome)
++                });
++            } else {
++                st.note = Some(format!("{} · {} {}", outcome_text(&app.name, &outcome), left.len(), t!("kalıntı bulundu: silinecekleri aşağıdan seçin")));
++                st.review = Some(Review { app: app.name.clone(), items: left.into_iter().map(|l| (l, true)).collect(), working: false });
++            }
 +            cx.refresh_windows();
 +        });
-+        if let Some(dir) = left {
-+            let name = app.name.clone();
-+            let _ = cx.update_window(handle, move |_, window, cx| {
-+                crate::prompt::show(
-+                    t!("Kalan klasör de silinsin mi?"),
-+                    Some(format!("{}\n\n{}", dir.display(), t!("Kaldırma bittikten sonra bu klasör yerinde kaldı. Geri Dönüşüm Kutusu'na gönderilir; oradan geri alınabilir."))),
-+                    None,
-+                    vec![
-+                        crate::prompt::Button::new(t!("Geri Dönüşüm Kutusu'na gönder"), crate::prompt::Kind::Danger, move |_, _, cx| {
-+                            let (dir, name) = (dir.clone(), name.clone());
-+                            cx.spawn(async move |cx| {
-+                                let ok = cx.background_spawn(async move { rf_win::fileops::delete(&[dir], false).is_ok() }).await;
-+                                cx.update(|cx| {
-+                                    tools(cx).note = Some(format!("{name}: {}", if ok { t!("kalan klasör Geri Dönüşüm Kutusu'na gönderildi") } else { t!("kalan klasör silinemedi") }));
-+                                    cx.refresh_windows();
-+                                });
-+                            })
-+                            .detach();
-+                            Ok(())
-+                        }),
-+                        crate::prompt::Button::cancel(),
-+                    ],
-+                    window,
-+                    cx,
-+                );
-+            });
-+        }
 +    })
 +    .detach();
++}
++
++/// Removes the picked leftovers (folders to the Recycle Bin, keys saved as .reg files first) and says how it went.
++fn remove_picked(cx: &mut App) {
++    let Some((name, picked)) = tools(cx).review.as_mut().filter(|r| !r.working).map(|r| {
++        r.working = true;
++        (r.app.clone(), r.items.iter().filter(|(_, on)| *on).map(|(l, _)| l.clone()).collect::<Vec<_>>())
++    }) else {
++        return;
++    };
++    if picked.is_empty() {
++        tools(cx).review = None;
++        cx.refresh_windows();
++        return;
++    }
++    cx.refresh_windows();
++    let backup = crate::settings::local_data_dir().unwrap_or_else(std::env::temp_dir).join("Backups").join("Registry");
++    cx.spawn(async move |cx| {
++        let n = name.clone();
++        let done = cx.background_spawn(async move { fro_apps::remove_leftovers(&picked, &backup, &n) }).await;
++        cx.update(|cx| {
++            let mut text = format!("{name}: {} {}", done.removed, t!("kalıntı silindi"));
++            if !done.failed.is_empty() {
++                text.push_str(&format!(" · {} {}", done.failed.len(), t!("silinemedi")));
++            }
++            if done.declined {
++                text.push_str(&format!(" · {}", t!("yönetici izni verilmedi")));
++            }
++            let st = tools(cx);
++            st.review = None;
++            st.note = Some(text);
++            cx.refresh_windows();
++        });
++    })
++    .detach();
++}
++
++/// The card of what the removed app left: each item with a box to pick it, then Remove selected / Keep all.
++fn review_card(p: &Palette, r: &Review) -> AnyElement {
++    let picked = r.items.iter().filter(|(_, on)| *on).count();
++    let mut card = shell(p).child(card_body(
++        p,
++        L::FolderX,
++        format!("{}: {}", r.app, t!("geride kalanlar")).into(),
++        Some(t!("Seçilen klasörler Geri Dönüşüm Kutusu'na gider; kayıt defteri anahtarları silinmeden önce FRo Files'ın Yedekler klasörüne .reg dosyası olarak kaydedilir (açınca geri gelir).").into()),
++        None,
++    ));
++    for (i, (l, on)) in r.items.iter().enumerate() {
++        let on = *on;
++        let (icon, kind) = match l.kind {
++            LeftKind::Folder => (L::FolderOpen, t!("Klasör")),
++            LeftKind::Key { .. } => (L::Wrench, t!("Kayıt defteri")),
++        };
++        let mut facts = vec![kind.to_string()];
++        if let Some(b) = l.bytes {
++            facts.push(size_text(b));
++        }
++        card = card.child(
++            h_flex()
++                .id(("fro-left", i))
++                .px_4()
++                .py_2()
++                .gap_3()
++                .items_center()
++                .border_t_1()
++                .border_color(p.border)
++                .cursor_pointer()
++                .hover(|s| s.bg(p.pressed))
++                .when(!r.working, |d| {
++                    d.on_click(move |_, _, cx| {
++                        if let Some(r) = tools(cx).review.as_mut()
++                            && let Some(item) = r.items.get_mut(i)
++                        {
++                            item.1 = !item.1;
++                        }
++                        cx.refresh_windows();
++                    })
++                })
++                .child(Icon::new(if on { L::SquareCheck } else { L::Square }).size(px(16.)).flex_shrink_0().text_color(if on { p.accent } else { p.text_secondary }))
++                .child(Icon::new(icon).size(px(16.)).flex_shrink_0().text_color(p.text_secondary))
++                .child(
++                    v_flex()
++                        .flex_1()
++                        .min_w_0()
++                        .child(div().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(l.shown()))
++                        .child(div().text_xs().text_color(p.text_secondary).child(facts.join(" · "))),
++                ),
++        );
++    }
++    let buttons = if r.working {
++        h_flex().px_4().py_3().border_t_1().border_color(p.border).child(div().text_sm().text_color(p.text_secondary).child(t!("Siliniyor…")))
++    } else {
++        h_flex()
++            .px_4()
++            .py_3()
++            .gap_2()
++            .border_t_1()
++            .border_color(p.border)
++            .child(button("fro-left-remove", p, format!("{} ({picked})", t!("Seçilenleri sil")), |_, cx| remove_picked(cx)))
++            .child(button("fro-left-keep", p, t!("Hepsini bırak"), |_, cx| {
++                tools(cx).review = None;
++                cx.refresh_windows();
++            }))
++    };
++    card.child(buttons).into_any_element()
 +}
 +
 +fn confirm_remove(app: InstalledApp, window: &mut Window, cx: &mut App) {
@@ -8349,7 +8489,7 @@ index 00000000..17c0c860
 +                p,
 +                L::Trash,
 +                t!("Uygulamaları kaldır").into(),
-+                Some(t!("Bilgisayardaki programlar ve Store uygulamaları. Kaldır, programın kendi kaldırma aracını açar (Store uygulamasını doğrudan kaldırır); geride klasör kalırsa onu da Geri Dönüşüm Kutusu'na göndermeyi önerir.").into()),
++                Some(t!("Bilgisayardaki programlar ve Store uygulamaları. Kaldır, programın kendi kaldırma aracını açar (Store uygulamasını doğrudan kaldırır); ardından geride kalan klasörlerini ve kayıt defteri anahtarlarını bulur, silinecekleri siz seçersiniz.").into()),
 +                Some(button("fro-apps-refresh", p, t!("Listeyi yenile"), |_, cx| load_apps(cx))),
 +            ))
 +            .into_any_element(),
@@ -8368,12 +8508,20 @@ index 00000000..17c0c860
 +    if let Some(n) = &note {
 +        out.push(note_card(p, n));
 +    }
++    if let Some(r) = tools(cx).review.as_ref() {
++        out.push(review_card(p, r));
++    }
++    // (the page of its own has a search box over the list; Settings has none)
++    let query = tools(cx).search.clone().map(|e| e.read(cx).value().trim().to_lowercase()).unwrap_or_default();
 +    match apps {
 +        None => out.push(div().px_1().text_sm().text_color(p.text_secondary).child(t!("Uygulamalar okunuyor…")).into_any_element()),
 +        Some(list) => {
-+            out.push(section(p, &format!("{} ({})", t!("Kurulu uygulamalar"), list.len())));
++            let shown: Vec<(usize, &InstalledApp)> =
++                list.iter().enumerate().filter(|(_, a)| query.is_empty() || a.name.to_lowercase().contains(&query) || a.publisher.to_lowercase().contains(&query)).collect();
++            let count = if query.is_empty() { list.len().to_string() } else { format!("{}/{}", shown.len(), list.len()) };
++            out.push(section(p, &format!("{} ({count})", t!("Kurulu uygulamalar"))));
 +            let busy = removing.is_some();
-+            for (i, a) in list.iter().enumerate() {
++            for (i, a) in shown {
 +                let this_one = removing.as_ref().is_some_and(|(n, v)| *n == a.name && *v == a.version);
 +                out.push(app_row(p, i, a, busy, this_one));
 +            }
@@ -8535,6 +8683,86 @@ index 00000000..17c0c860
 +        );
 +    }
 +    out
++}
++
++// ---------------------------------------------------------------- the page of its own
++
++/// FRo: Apps and cleanup as a page of its own (`Location::FroTools`, the sidebar's row between the Recycle Bin and Settings): the two
++/// halves side by side as two buttons at the top, Remove apps with a search box over the list, and Cleanup. The rows are the ones
++/// Settings shows on its two pages.
++pub fn page(p: &Palette, window: &mut Window, cx: &mut App, scroll: &ScrollHandle) -> AnyElement {
++    use gpui_kit::component::input::InputState;
++    let view = tools(cx).view;
++    let search = match tools(cx).search.clone() {
++        Some(e) => e,
++        None => {
++            let e = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Uygulama ara")));
++            // typing redraws the page (the box is not part of a view of its own)
++            cx.observe(&e, |_, cx| cx.refresh_windows()).detach();
++            tools(cx).search = Some(e.clone());
++            e
++        }
++    };
++    let tab = |id: &'static str, icon: L, label: &'static str, this: View| {
++        let on = view == this;
++        h_flex()
++            .id(id)
++            .h(px(36.))
++            .px_4()
++            .gap_2()
++            .items_center()
++            .rounded(crate::theme::RADIUS_SM)
++            .border_1()
++            .border_color(if on { p.selection_border } else { p.border })
++            .text_sm()
++            .cursor_pointer()
++            .tab_index(0)
++            .when(on, |d| d.bg(p.selection))
++            .when(!on, |d| d.bg(p.hover).hover(|s| s.bg(p.pressed)))
++            .child(Icon::new(icon).size(px(16.)).text_color(if on { p.accent } else { p.text_secondary }))
++            .child(crate::i18n::t(label))
++            .on_click(move |_, _, cx| {
++                tools(cx).view = this;
++                cx.refresh_windows();
++            })
++    };
++    let mut head = v_flex().gap_3().pb_2().child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(t!("Uygulamalar ve temizlik"))).child(
++        h_flex()
++            .gap_2()
++            .flex_wrap()
++            .child(tab("fro-tools-apps", L::Trash, "Uygulamaları kaldır", View::Apps))
++            .child(tab("fro-tools-clean", L::Sparkles, "Temizlik", View::Cleanup)),
++    );
++    if view == View::Apps {
++        head = head.child(
++            h_flex()
++                .h(px(34.))
++                .max_w(px(420.))
++                .px_2()
++                .gap_1()
++                .items_center()
++                .rounded(crate::theme::RADIUS_SM)
++                .bg(p.hover)
++                .border_1()
++                .border_color(p.border)
++                .child(Icon::new(L::Search).size(px(14.)).flex_shrink_0().text_color(p.text_secondary))
++                .child(crate::text_menu::input(&search).appearance(false).cleanable(true)),
++        );
++    }
++    let body = match view {
++        View::Apps => apps_page(p, cx),
++        View::Cleanup => cleanup_page(p, cx),
++    };
++    div()
++        .relative()
++        .size_full()
++        .child(
++            div().id("fro-tools-page").size_full().overflow_y_scroll().track_scroll(scroll).child(
++                v_flex().w_full().max_w(px(980.)).px_6().pt_5().pb_8().gap_2().child(head).children(body),
++            ),
++        )
++        .child(gpui_kit::component::scroll::Scrollbar::vertical(scroll).id("fro-tools-scrollbar").mode(crate::folder_view::scrollbar_mode()))
++        .into_any_element()
 +}
 diff --git a/crates/rf-app/src/hyperdownload.rs b/crates/rf-app/src/hyperdownload.rs
 index eacd92f6..f661cdf5 100644
@@ -8699,7 +8927,7 @@ index 09566a67..626710e3 100644
      fn ids_match_the_tools() {
          // python: fnv1a32("Aranacak metin") in scripts → 29b4f21c
 diff --git a/crates/rf-app/src/i18n_en.rs b/crates/rf-app/src/i18n_en.rs
-index 893bbc4e..7c51940d 100644
+index 893bbc4e..a8f28b03 100644
 --- a/crates/rf-app/src/i18n_en.rs
 +++ b/crates/rf-app/src/i18n_en.rs
 @@ -970,7 +970,7 @@ pub const EN: &[(&str, &str)] = &[
@@ -8762,7 +8990,7 @@ index 893bbc4e..7c51940d 100644
      ("Komut", "Command"),
      ("Dock'u her ekranda göster", "Show the dock on every monitor"),
      ("Birden çok ekranınız varsa her ekranın altında bir dock bulunur: Başlat logosu ve arama, uygulamalar, saat ve zil. Hava durumu, tepsi simgeleri, ağ ve ses düğmeleri yalnızca ana ekrandaki dock'ta kalır. Ekran dar kalırsa önce arama alanı düğmeye dönüşür, sonra zil gider. Kapalıyken ya da tek ekranda dock yalnızca ana ekrandadır.", "With more than one monitor, every monitor gets a dock at its bottom: the Start logo and search, the apps, the clock and the bell. The weather, the tray icons and the network and volume buttons stay in the dock on the main monitor. On a narrow monitor the search field becomes a button first, then the bell goes. Off, or with one monitor, the dock is on the main monitor only."),
-@@ -3342,5 +3344,50 @@ pub const EN: &[(&str, &str)] = &[
+@@ -3342,5 +3344,60 @@ pub const EN: &[(&str, &str)] = &[
      // Add-on cards: a check and a settings button of their own
      ("Güncel", "Up to date"),
      ("HyperTask ayarları", "HyperTask settings"),
@@ -8781,7 +9009,7 @@ index 893bbc4e..7c51940d 100644
 +    ("kaldırılsın mı?", "remove it?"),
 +    ("Store uygulaması", "Store app"),
 +    ("Uygulamaları kaldır", "Remove apps"),
-+    ("Bilgisayardaki programlar ve Store uygulamaları. Kaldır, programın kendi kaldırma aracını açar (Store uygulamasını doğrudan kaldırır); geride klasör kalırsa onu da Geri Dönüşüm Kutusu'na göndermeyi önerir.", "The programs and Store apps on this PC. Remove opens the program's own uninstaller (a Store app is removed directly); if a folder is left behind, it offers to send it to the Recycle Bin as well."),
++    ("Bilgisayardaki programlar ve Store uygulamaları. Kaldır, programın kendi kaldırma aracını açar (Store uygulamasını doğrudan kaldırır); ardından geride kalan klasörlerini ve kayıt defteri anahtarlarını bulur, silinecekleri siz seçersiniz.", "The programs and Store apps on this PC. Remove opens the program's own uninstaller (a Store app is removed directly); then it finds the folders and registry keys left behind, and you pick what goes."),
 +    ("Listeyi yenile", "Refresh the list"),
 +    ("Uygulamalar okunuyor…", "Reading the apps…"),
 +    ("Kurulu uygulamalar", "Installed apps"),
@@ -8809,6 +9037,16 @@ index 893bbc4e..7c51940d 100644
 +    ("Kurulmuş güncellemelerin indirilen dosyaları. Yönetici izni gerekir.", "Downloaded files of updates already installed. Needs administrator rights."),
 +    ("Tüm sürücülerdeki Geri Dönüşüm Kutusu boşaltılır; içindekiler geri alınamaz.", "The Recycle Bin of every drive is emptied; what was in it cannot be restored."),
 +    ("Uygulamalar ve temizlik", "Apps and cleanup"),
++    ("Uygulama ara", "Search apps"),
++    ("geride bir şey kalmadı", "nothing was left behind"),
++    ("kalıntı bulundu: silinecekleri aşağıdan seçin", "leftover(s) found: pick what goes below"),
++    ("kalıntı silindi", "leftover(s) removed"),
++    ("geride kalanlar", "what it left behind"),
++    ("Seçilen klasörler Geri Dönüşüm Kutusu'na gider; kayıt defteri anahtarları silinmeden önce FRo Files'ın Yedekler klasörüne .reg dosyası olarak kaydedilir (açınca geri gelir).", "Picked folders go to the Recycle Bin; registry keys are first saved as .reg files in FRo Files' Backups folder (opening one puts the key back)."),
++    ("Kayıt defteri", "Registry"),
++    ("Siliniyor…", "Removing…"),
++    ("Seçilenleri sil", "Remove selected"),
++    ("Hepsini bırak", "Keep all"),
 +    ("Programları ve Store uygulamalarını kaldırma", "Removing programs and Store apps"),
 +    ("Geçici dosyalar, önbellekler, Geri Dönüşüm Kutusu", "Temporary files, caches, the Recycle Bin"),
  ];
@@ -9457,7 +9695,7 @@ index ab57c236..0e76e98e 100644
          Sub::Admin => "admin",
          Sub::Developer => "developer",
 diff --git a/crates/rf-app/src/settings_view.rs b/crates/rf-app/src/settings_view.rs
-index 722091ad..946717b4 100644
+index 722091ad..81ce9124 100644
 --- a/crates/rf-app/src/settings_view.rs
 +++ b/crates/rf-app/src/settings_view.rs
 @@ -41,10 +41,12 @@ pub enum Page {
@@ -9501,19 +9739,7 @@ index 722091ad..946717b4 100644
          _ => Page::Look,
      }
  }
-@@ -584,6 +592,11 @@ pub fn open_place(place: Place, cx: &mut App) {
-     ui(cx).at = place;
- }
- 
-+/// FRo: the category Settings stands in (None before Settings was ever shown); the sidebar's "Apps and cleanup" row is lit by it.
-+pub fn current_cat(cx: &App) -> Option<Cat> {
-+    cx.try_global::<Ui>().map(|u| u.at.cat)
-+}
-+
- /// Whether Settings shows a page (else the search's results): no query, or a result picked for this very query.
- fn shows_page(query: &str, result_for: Option<&str>) -> bool {
-     query.is_empty() || result_for == Some(query)
-@@ -5472,7 +5485,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+@@ -5472,7 +5480,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
              move |_, cx| {
                  look_update(cx, |s| s.look_system_wide = !on);
                  if let Some(exe) = crate::look::ipc::exe() {
@@ -9522,7 +9748,7 @@ index 722091ad..946717b4 100644
                          log::warn!("DirectLook start with Windows: {e}");
                      }
                  }
-@@ -5993,7 +6006,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+@@ -5993,7 +6001,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
      part_at(out.len(), Sub::FilesArchives);
      out.extend(archives);
      part_at(out.len(), Sub::Integration);
@@ -9531,7 +9757,7 @@ index 722091ad..946717b4 100644
      out.push(card(
          p,
          L::FolderOpen,
-@@ -6001,7 +6014,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+@@ -6001,7 +6009,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
          Some(if has_dll {
              t!("Uygulamaların dosya açma, kaydetme ve klasör seçme pencereleri rustyfiles ile açılır. Pencereye kendi seçeneklerini ekleyen uygulamalarda Windows'un penceresi açılır. Açık uygulamalarda, yeniden başlatınca geçerli olur.")
          } else {
@@ -9540,7 +9766,7 @@ index 722091ad..946717b4 100644
          }),
          switch("dlg", p, dialogs_on, move |window, _| {
              if !has_dll && !dialogs_on {
-@@ -6131,7 +6144,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+@@ -6131,7 +6139,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
              p,
              L::ScrollText,
              t!("Günlük dosyası"),
@@ -9549,7 +9775,7 @@ index 722091ad..946717b4 100644
              button("log-open", p, t!("Klasörde göster"), |_, cx| {
                  if let Some(path) = crate::logfile::path() {
                      // (after this window's own update: a window cannot be given a tab while it handles the click, and a second
-@@ -6303,9 +6316,13 @@ fn download_update_now(cx: &mut App) {
+@@ -6303,9 +6311,13 @@ fn download_update_now(cx: &mut App) {
      .detach();
  }
  
@@ -9563,7 +9789,7 @@ index 722091ad..946717b4 100644
  const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
  const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
  
-@@ -6368,19 +6385,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+@@ -6368,19 +6380,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
          card(
              p,
              L::FolderOpen,
@@ -9587,7 +9813,7 @@ index 722091ad..946717b4 100644
          div()
              .px_1()
              .text_xs()
-@@ -6413,6 +6424,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+@@ -6413,6 +6419,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
              None,
              move || {
                  [
@@ -10071,10 +10297,27 @@ index 9854621f..5be6afe8 100644
  //!
  //! WHY ITS OWN PROCESS. The release profile aborts on a panic, and a graphics driver can crash outright: whichever of them happens
 diff --git a/crates/rf-app/src/workspace.rs b/crates/rf-app/src/workspace.rs
-index 753f9c41..f3c4b1ed 100644
+index 753f9c41..9fcf31ed 100644
 --- a/crates/rf-app/src/workspace.rs
 +++ b/crates/rf-app/src/workspace.rs
-@@ -2300,7 +2300,7 @@ impl Workspace {
+@@ -1208,6 +1208,7 @@ fn session_text(loc: &Location) -> String {
+         Location::Search { root, .. } => root.to_string_lossy().into_owned(),
+         Location::RecycleBin => "shell:RecycleBinFolder".into(),
+         Location::Downloads => "rustyfiles:downloads".into(),
++        Location::FroTools => "rustyfiles:frotools".into(),
+         Location::Shell { parsing, name } => format!("{SHELL_PREFIX}{parsing}\t{name}"),
+         _ => String::new(),
+     }
+@@ -1715,7 +1716,7 @@ mod search_history_tests {
+ 
+ /// The pages a window keeps in one tab: asked for again, the tab that shows them comes to the front (issues 281, 300, 1412).
+ fn one_tab_per_window(loc: &Location) -> bool {
+-    matches!(loc, Location::Settings | Location::RecycleBin | Location::Downloads)
++    matches!(loc, Location::Settings | Location::RecycleBin | Location::Downloads | Location::FroTools)
+ }
+ 
+ /// Where a new tab asked for by the user starts: Home, or the place of the tab in front when the setting says "the current
+@@ -2300,7 +2301,7 @@ impl Workspace {
          pk.filter_ix.set(ix);
          let patterns = pk.patterns();
          // Save: the name's extension follows the chosen type, as in Windows' own dialog (issue 424)
@@ -10083,7 +10326,7 @@ index 753f9c41..f3c4b1ed 100644
              let typed = pk.name.read(cx).value().to_string();
              if let Some(name) = crate::picker::renamed_for_type(&typed, &before, &patterns) {
                  pk.name.update(cx, |st, cx| st.set_value(name, window, cx));
-@@ -3520,7 +3520,7 @@ impl Workspace {
+@@ -3520,7 +3521,7 @@ impl Workspace {
          }
          let (mode, return_to_name) = match self.picker() {
              Some(s) => {
@@ -10092,7 +10335,7 @@ index 753f9c41..f3c4b1ed 100644
                  let m = match s.req.mode {
                      Mode::Open => JumpMode::PickerOpen,
                      Mode::Save => JumpMode::PickerSave,
-@@ -3556,7 +3556,7 @@ impl Workspace {
+@@ -3556,7 +3557,7 @@ impl Workspace {
              this.quick_jump = None;
              this._quick_jump_sub = None;
              let to_name = std::mem::take(&mut this.quick_jump_return_to_name);
@@ -10101,57 +10344,29 @@ index 753f9c41..f3c4b1ed 100644
              let restore_focus = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>, prefer_name: bool| {
                  if prefer_name && let Some(s) = this.picker() {
                      s.name.update(cx, |st, cx| st.focus(window, cx));
-@@ -7996,13 +7996,48 @@ impl Workspace {
+@@ -7996,6 +7997,21 @@ impl Workspace {
                  bottom.push(row.into_any_element());
              }
          }
-+        // FRo: "Apps and cleanup" (the Settings category with Remove apps and Cleanup) has a row of its own, between the Recycle Bin
-+        // and Settings; it opens Settings on that category, and Settings is lit only while it shows another one
-+        let on_tools = cur == Location::Settings && crate::settings_view::current_cat(cx) == Some(crate::settings_nav::Cat::Tools);
++        // FRo: "Apps and cleanup" (Remove apps and Cleanup) is a page of its own, between the Recycle Bin and Settings
 +        let tools_row = self.sidebar_item(
 +            "sb-fro-tools".into(),
 +            L::Sparkles,
 +            p.text_secondary,
 +            t!("Uygulamalar ve temizlik").into(),
-+            Location::Settings,
-+            on_tools,
++            Location::FroTools,
++            cur == Location::FroTools,
 +            false,
 +            None,
 +            p,
 +            cx,
 +            &[],
 +        );
-+        // (the place is set as the button goes down; the row's own click, on release, then opens Settings, which shows it)
-+        bottom.push(
-+            div()
-+                .on_mouse_down(
-+                    MouseButton::Left,
-+                    cx.listener(|_, _: &MouseDownEvent, window, cx| {
-+                        crate::settings_view::open_place(crate::settings_nav::Place::cat(crate::settings_nav::Cat::Tools), cx);
-+                        window.refresh();
-+                    }),
-+                )
-+                .on_mouse_down(
-+                    MouseButton::Middle,
-+                    cx.listener(|_, _: &MouseDownEvent, _, cx| {
-+                        crate::settings_view::open_place(crate::settings_nav::Place::cat(crate::settings_nav::Cat::Tools), cx);
-+                    }),
-+                )
-+                .child(tools_row)
-+                .into_any_element(),
-+        );
++        bottom.push(tools_row.into_any_element());
          let settings = self.sidebar_item(
              "sb-settings".into(),
              L::Settings,
-             p.text_secondary,
-             t!("Ayarlar").into(),
-             Location::Settings,
--            cur == Location::Settings,
-+            cur == Location::Settings && !on_tools,
-             false,
-             None,
-             p,
-@@ -9978,7 +10013,7 @@ impl Render for Workspace {
+@@ -9978,7 +9994,7 @@ impl Render for Workspace {
          });
          // Taskbar title follows the active folder. With a plain hyphen, as Windows' own titles have ("Downloads - File Explorer");
          // the em dash was the odd one out on the taskbar and in Alt+Tab (discussion 861).
@@ -10160,7 +10375,7 @@ index 753f9c41..f3c4b1ed 100644
          if title != self.last_title {
              window.set_window_title(&title);
              self.last_title = title;
-@@ -10657,7 +10692,7 @@ impl Render for Workspace {
+@@ -10657,7 +10673,7 @@ impl Render for Workspace {
                                          return;
                                      }
                                      let Some(s) = this.picker() else { return };
@@ -10181,6 +10396,45 @@ index 13d9aa84..aa400dc6 100644
  //! that crashes cannot take the file manager down.
  
  use std::path::{Path, PathBuf};
+diff --git a/crates/rf-core/src/history.rs b/crates/rf-core/src/history.rs
+index 5fa65fc0..64fcf5ff 100644
+--- a/crates/rf-core/src/history.rs
++++ b/crates/rf-core/src/history.rs
+@@ -21,6 +21,8 @@ pub enum Location {
+     DiskUsage(PathBuf),
+     /// HyperDownload's page: what is downloading and what was downloaded.
+     Downloads,
++    /// FRo: Apps and cleanup, a page of its own (the sidebar's row between the Recycle Bin and Settings): remove apps, clean up.
++    FroTools,
+ }
+ 
+ impl Location {
+@@ -39,6 +41,8 @@ impl Location {
+             }
+             // (HyperDownload's page, as a saved session names it)
+             "rustyfiles:downloads" => Some(Location::Downloads),
++            // (FRo: Apps and cleanup, as a saved session names it)
++            "rustyfiles:frotools" => Some(Location::FroTools),
+             _ => None,
+         }
+     }
+@@ -100,7 +104,7 @@ impl Location {
+             },
+             Location::Search { root, .. } => Some(Location::Path(root.clone())),
+             Location::DiskUsage(p) => Some(Location::Path(p.clone())),
+-            Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads => {
++            Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads | Location::FroTools => {
+                 Some(Location::Home)
+             }
+             Location::Shell { parsing, .. } => Some(shell_parent(parsing)),
+@@ -120,6 +124,7 @@ impl Location {
+             Location::Shell { name, .. } => name.clone(),
+             Location::DiskUsage(p) => crate::tr::tr("Disk kullanımı — {name}").replace("{name}", &display_name(p)),
+             Location::Downloads => "HyperDownload".into(),
++            Location::FroTools => "Uygulamalar ve temizlik".into(),
+             Location::Path(p) => display_name(p),
+         }
+     }
 diff --git a/crates/rf-core/src/lib.rs b/crates/rf-core/src/lib.rs
 index 41478c36..9bfe443a 100644
 --- a/crates/rf-core/src/lib.rs
@@ -10221,10 +10475,10 @@ index 358f81eb..b81fa9e6 100644
  
 diff --git a/crates/rf-core/src/uninstall.rs b/crates/rf-core/src/uninstall.rs
 new file mode 100644
-index 00000000..8aec58b4
+index 00000000..efe3c098
 --- /dev/null
 +++ b/crates/rf-core/src/uninstall.rs
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,350 @@
 +//! FRo: the rules of Settings -> Uygulamalar ve temizlik that need no Windows call, so they are tested anywhere: which entries of
 +//! Windows' list of installed programs are shown, how an uninstall command line is split into a program and its arguments, how
 +//! Windows Installer's "change" command becomes its "remove" command, and which leftover folders may be offered for deletion.
@@ -10352,9 +10606,166 @@ index 00000000..8aec58b4
 +    items.into_iter().filter(|i| { let (a, b) = key(i); seen.insert((a.to_lowercase(), b.to_lowercase())) }).collect()
 +}
 +
++// ---------------------------------------------------------------- the deep look for leftovers (FRo)
++
++/// A name as leftovers are compared: lower case, letters and digits only (`Mozilla Firefox` -> `mozillafirefox`, `7-Zip` -> `7zip`).
++pub fn norm_name(s: &str) -> String {
++    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
++}
++
++/// Names that are never an app's own folder or key, whoever claims them: Windows', the system's, and the publishers' folders that hold
++/// many programs (only an app-named folder inside them may be offered).
++const NEVER: &[&str] = &[
++    "microsoft", "windows", "windowsapps", "classes", "policies", "wow6432node", "clients", "registeredapplications", "packages", "programs",
++    "commonfiles", "temp", "tmp", "cache", "caches", "crashdumps", "intel", "nvidia", "nvidiacorporation", "amd", "realtek", "google",
++    "apple", "adobe", "mozilla", "oracle", "java", "python", "nodejs", "npm", "dotnet", "microsoftnet", "netframework", "steam", "epicgames",
++    "fro", "frofiles", "fromods", "software", "system", "default", "public", "users", "appdata", "local", "roaming", "locallow",
++    "programdata", "programfiles", "programfilesx86", "startmenu", "desktop", "documents", "downloads", "pictures", "music", "videos",
++    "application", "applications", "data", "user", "config", "settings", "logs", "updater", "update", "updates", "installer", "setup",
++];
++
++/// Folders and keys never looked into for a publisher's app-named folder: Windows' own and the system's.
++const NO_LOOK_INTO: &[&str] = &[
++    "microsoft", "windows", "windowsapps", "classes", "policies", "wow6432node", "clients", "registeredapplications", "packages", "programs",
++    "commonfiles", "temp", "tmp", "system", "default", "public", "users", "appdata", "local", "roaming", "locallow", "programdata",
++];
++
++/// Whether a publisher's folder may go as a whole (it holds nothing but the app's folders): not one of the folders that hold many
++/// programs ([`NEVER`]: Google, Mozilla, Steam ...), whose app folder alone is offered.
++pub fn may_take_whole(publisher_folder: &str) -> bool {
++    let n = norm_name(publisher_folder);
++    n.chars().count() >= 4 && !NEVER.contains(&n.as_str()) && !NO_LOOK_INTO.contains(&n.as_str())
++}
++
++/// The words of a program's name that are not its name: versions, the processor, the language.
++fn noise_word(w: &str) -> bool {
++    let l = w.to_ascii_lowercase();
++    let l = l.trim_matches(|c: char| !c.is_alphanumeric());
++    l.is_empty()
++        || l.chars().all(|c| c.is_ascii_digit() || c == '.')
++        || (l.starts_with('v') && l.len() > 1 && l[1..].chars().all(|c| c.is_ascii_digit() || c == '.'))
++        || l.chars().next().is_some_and(|c| c.is_ascii_digit()) && l.contains('.')
++        || matches!(l, "x64" | "x86" | "x8664" | "amd64" | "arm64" | "64bit" | "32bit" | "64-bit" | "32-bit" | "win64" | "win32" | "64" | "32")
++        || (l.len() == 5 && l.as_bytes()[2] == b'-' && l.chars().filter(|c| c.is_ascii_alphabetic()).count() == 4)
++}
++
++/// A publisher's name without its company form (`Valve Corporation` -> `valve`).
++fn publisher_core(publisher: &str) -> String {
++    let mut words: Vec<&str> = publisher.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()).collect();
++    while words.len() > 1
++        && matches!(
++            words.last().map(|w| w.trim_end_matches('.').to_ascii_lowercase()).as_deref(),
++            Some("inc" | "llc" | "ltd" | "limited" | "corp" | "corporation" | "co" | "gmbh" | "ag" | "sa" | "srl" | "bv" | "oy" | "ab" | "pty" | "plc" | "software" | "technologies" | "team" | "project" | "foundation")
++        )
++    {
++        words.pop();
++    }
++    norm_name(&words.join(" "))
++}
++
++/// The names an app's leftover folders and keys may have, and the names of its publisher's folder (under which an app-named folder may
++/// sit: `VideoLAN\VLC`). From the program's name without version, processor and language (`Mozilla Firefox (x64 en-US)` ->
++/// `mozillafirefox`, and `firefox` without the publisher's word), and from its install folder's name and that folder's parent.
++/// Names shorter than four characters and the names of [`NEVER`] are left out: they are not the app's alone.
++pub fn leftover_names(name: &str, publisher: &str, location: Option<&str>) -> (Vec<String>, Vec<String>) {
++    let mut names: Vec<String> = Vec::new();
++    let mut pubs: Vec<String> = Vec::new();
++    let push = |list: &mut Vec<String>, n: String| {
++        if n.chars().count() >= 4 && !NEVER.contains(&n.as_str()) && !list.contains(&n) {
++            list.push(n);
++        }
++    };
++    let push_pub = |list: &mut Vec<String>, n: String| {
++        if n.chars().count() >= 4 && !NO_LOOK_INTO.contains(&n.as_str()) && !list.contains(&n) {
++            list.push(n);
++        }
++    };
++    // the name without what is in brackets, and without versions, processor and language
++    let mut plain = String::new();
++    let mut depth = 0i32;
++    for c in name.chars() {
++        match c {
++            '(' | '[' => depth += 1,
++            ')' | ']' => depth -= 1,
++            _ if depth <= 0 => plain.push(c),
++            _ => {}
++        }
++    }
++    let words: Vec<&str> = plain.split_whitespace().filter(|w| !noise_word(w)).collect();
++    let full = norm_name(&words.join(" "));
++    push(&mut names, full.clone());
++    let core = publisher_core(publisher);
++    // `Mozilla Firefox` from Mozilla: also `firefox`
++    if let Some(first) = words.first()
++        && words.len() > 1
++        && !core.is_empty()
++        && (norm_name(first) == core || core.starts_with(&norm_name(first)))
++    {
++        push(&mut names, norm_name(&words[1..].join(" ")));
++    }
++    if let Some(loc) = location {
++        let parts: Vec<&str> = loc.trim_end_matches(['\\', '/']).split(['\\', '/']).filter(|s| !s.is_empty()).collect();
++        if let Some(last) = parts.last() {
++            push(&mut names, norm_name(last));
++        }
++        if parts.len() >= 4 && let Some(parent) = parts.get(parts.len() - 2) {
++            push_pub(&mut pubs, norm_name(parent));
++        }
++    }
++    // (a publisher whose name is the app's, `Discord Inc.` of Discord: its folder is the app's, found by the app's name)
++    if !names.contains(&core) {
++        push_pub(&mut pubs, core);
++        push_pub(&mut pubs, norm_name(publisher));
++    }
++    pubs.retain(|p| !names.contains(p));
++    (names, pubs)
++}
++
++/// Whether a folder's or key's name is one of `names` (compared as [`norm_name`] does).
++pub fn is_named(item: &str, names: &[String]) -> bool {
++    let n = norm_name(item);
++    !n.is_empty() && names.iter().any(|x| *x == n)
++}
++
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++
++    #[test]
++    fn leftover_names_drop_versions_processor_language_and_the_publisher_word() {
++        let (n, p) = leftover_names("Mozilla Firefox (x64 en-US)", "Mozilla", Some(r"C:\Program Files\Mozilla Firefox"));
++        assert_eq!(n, vec!["mozillafirefox".to_string(), "firefox".to_string()]);
++        // (Mozilla holds other programs: looked into, never taken whole)
++        assert_eq!(p, vec!["mozilla".to_string()]);
++        assert!(!may_take_whole("Mozilla"));
++        let (n, _) = leftover_names("7-Zip 24.08 (x64)", "Igor Pavlov", Some(r"C:\Program Files\7-Zip"));
++        assert_eq!(n, vec!["7zip".to_string()]);
++        let (n, p) = leftover_names("VLC media player", "VideoLAN", Some(r"C:\Program Files\VideoLAN\VLC"));
++        assert_eq!(n, vec!["vlcmediaplayer".to_string()]);
++        assert_eq!(p, vec!["videolan".to_string()]);
++        assert!(may_take_whole("VideoLAN"));
++        let (n, p) = leftover_names("Discord", "Discord Inc.", None);
++        assert_eq!(n, vec!["discord".to_string()]);
++        assert!(p.is_empty(), "the publisher is the app: {p:?}");
++        let (n, _) = leftover_names("Notepad++ (64-bit x64)", "Notepad++ Team", None);
++        assert_eq!(n, vec!["notepad".to_string()]);
++        let (n, p) = leftover_names("Steam", "Valve Corporation", Some(r"C:\Program Files (x86)\Steam"));
++        assert!(n.is_empty(), "Steam's folder holds the games: {n:?}");
++        assert_eq!(p, vec!["valve".to_string(), "valvecorporation".to_string()]);
++    }
++
++    #[test]
++    fn short_and_shared_names_are_never_leftovers() {
++        let (n, p) = leftover_names("Go 1.22", "Google", None);
++        assert!(n.is_empty());
++        assert_eq!(p, vec!["google".to_string()]);
++        let (n, p) = leftover_names("Microsoft Edge", "Microsoft Corporation", Some(r"C:\Program Files (x86)\Microsoft\Edge\Application"));
++        assert!(n.iter().all(|x| x != "microsoft" && x != "application"), "{n:?}");
++        assert!(p.iter().all(|x| x != "microsoft"), "{p:?}");
++        assert!(is_named("Mozilla Firefox", &["mozillafirefox".to_string()]));
++        assert!(!is_named("Firefox Nightly", &["firefox".to_string()]));
++        assert!(!is_named("", &["".to_string()]));
++    }
 +
 +    fn entry(name: &str, un: &str) -> RegEntry {
 +        RegEntry { display_name: name.into(), uninstall_string: un.into(), ..Default::default() }
@@ -11609,10 +12020,10 @@ index 0b938a0e..f5490c36 100644
      }
 diff --git a/crates/rf-win/src/fro_apps.rs b/crates/rf-win/src/fro_apps.rs
 new file mode 100644
-index 00000000..a500b7a2
+index 00000000..6547f989
 --- /dev/null
 +++ b/crates/rf-win/src/fro_apps.rs
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,599 @@
 +//! FRo: the installed apps of Settings -> Uygulamalar ve temizlik. Programs come from Windows' Uninstall keys (the machine's, both
 +//! views, and the user's), Store apps from the package manager for this user. Removing a program runs its OWN uninstaller (as
 +//! Windows' Apps page does), so it asks what it asks and cleans what it cleans; a Store app is removed by the package manager.
@@ -11905,8 +12316,18 @@ index 00000000..a500b7a2
 +    if !p.is_dir() {
 +        return None;
 +    }
-+    let env = |k: &str| std::env::var(k).unwrap_or_default();
-+    let special = [
++    let special = special_folders();
++    let special: Vec<&str> = special.iter().map(String::as_str).collect();
++    uninstall::leftover_ok(&p.to_string_lossy(), &special).then_some(p)
++}
++
++fn env(k: &str) -> String {
++    std::env::var(k).unwrap_or_default()
++}
++
++/// The folders that never go themselves (Windows, Program Files, the profile, AppData, the Start menu's Programs ...).
++fn special_folders() -> Vec<String> {
++    vec![
 +        env("SystemRoot"),
 +        env("ProgramFiles"),
 +        env("ProgramFiles(x86)"),
@@ -11916,12 +12337,291 @@ index 00000000..a500b7a2
 +        env("APPDATA"),
 +        env("LOCALAPPDATA"),
 +        format!(r"{}\Programs", env("LOCALAPPDATA")),
++        format!(r"{}\AppData\LocalLow", env("USERPROFILE")),
 +        format!(r"{}\Common Files", env("ProgramFiles")),
 +        format!(r"{}\Common Files", env("ProgramFiles(x86)")),
++        format!(r"{}\Microsoft\Windows\Start Menu\Programs", env("APPDATA")),
++        format!(r"{}\Microsoft\Windows\Start Menu\Programs", env("ProgramData")),
 +        env("PUBLIC"),
-+    ];
-+    let special: Vec<&str> = special.iter().map(String::as_str).collect();
-+    uninstall::leftover_ok(&p.to_string_lossy(), &special).then_some(p)
++    ]
++}
++
++// ---------------------------------------------------------------- the deep look for leftovers
++
++/// What an uninstall left: a folder, or a registry key of the user (`HKCU`) or of the machine (`HKLM`).
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum LeftKind {
++    Folder,
++    Key { machine: bool },
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Leftover {
++    pub kind: LeftKind,
++    /// A folder's full path, or a key's path under its root (`SOFTWARE\VideoLAN`).
++    pub path: String,
++    /// A folder's size, when it could be measured.
++    pub bytes: Option<u64>,
++}
++
++impl Leftover {
++    /// As it is shown and as `reg.exe` takes it.
++    pub fn shown(&self) -> String {
++        match self.kind {
++            LeftKind::Folder => self.path.clone(),
++            LeftKind::Key { machine } => format!("{}\\{}", if machine { "HKEY_LOCAL_MACHINE" } else { "HKEY_CURRENT_USER" }, self.path),
++        }
++    }
++}
++
++/// A folder's size, files counted up to a ceiling (a leftover is small; a huge one shows as "at least").
++fn dir_size(dir: &std::path::Path) -> Option<u64> {
++    let mut total = 0u64;
++    let mut seen = 0u32;
++    let mut stack = vec![dir.to_path_buf()];
++    while let Some(d) = stack.pop() {
++        let Ok(rd) = std::fs::read_dir(&d) else { continue };
++        for e in rd.flatten() {
++            let Ok(ft) = e.file_type() else { continue };
++            if ft.is_symlink() {
++                continue;
++            }
++            if ft.is_dir() {
++                stack.push(e.path());
++            } else if let Ok(m) = e.metadata() {
++                total += m.len();
++            }
++            seen += 1;
++            if seen > 200_000 {
++                return Some(total);
++            }
++        }
++    }
++    Some(total)
++}
++
++/// The subfolders of a folder (no links).
++fn subdirs(dir: &std::path::Path) -> Vec<PathBuf> {
++    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
++    rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink())).map(|e| e.path()).collect()
++}
++
++fn name_of(p: &std::path::Path) -> String {
++    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
++}
++
++/// Everything an uninstalled app may have left, looked for by its names (see `rf_core::uninstall::leftover_names`): its install
++/// folder, its folders in AppData (Roaming, Local, LocalLow), ProgramData, Program Files and the Start menu, and its keys under the
++/// user's and the machine's Software, also inside its publisher's folder or key (`VideoLAN\VLC`). `others` are the apps still
++/// installed: a name one of them also answers to, and a folder that holds one of them, are left out. Store apps: nothing (the package
++/// manager takes their data). Call it off the UI thread.
++pub fn deep_leftovers(app: &App, others: &[App]) -> Vec<Leftover> {
++    if app.is_store() {
++        return Vec::new();
++    }
++    let loc = app.location.as_ref().map(|p| p.to_string_lossy().into_owned());
++    let (names, pubs) = uninstall::leftover_names(&app.name, &app.publisher, loc.as_deref());
++    let others: Vec<&App> = others.iter().filter(|o| !(o.name == app.name && o.version == app.version)).collect();
++    // (a name another installed app answers to is not this app's alone)
++    let mut taken: Vec<String> = Vec::new();
++    for o in &others {
++        let ol = o.location.as_ref().map(|p| p.to_string_lossy().into_owned());
++        taken.extend(uninstall::leftover_names(&o.name, &o.publisher, ol.as_deref()).0);
++    }
++    let names: Vec<String> = names.into_iter().filter(|n| !taken.contains(n)).collect();
++    let other_homes: Vec<String> = others.iter().filter_map(|o| o.location.as_ref()).map(|p| p.to_string_lossy().to_ascii_lowercase().trim_end_matches('\\').to_string()).collect();
++    let special = special_folders();
++    let special_refs: Vec<&str> = special.iter().map(String::as_str).collect();
++    let safe_folder = |p: &std::path::Path| -> bool {
++        let s = p.to_string_lossy().to_ascii_lowercase().trim_end_matches('\\').to_string();
++        uninstall::leftover_ok(&s, &special_refs)
++            // (never a folder another app lives in, under or above)
++            && !other_homes.iter().any(|h| !h.is_empty() && (*h == s || h.starts_with(&format!("{s}\\")) || s.starts_with(&format!("{h}\\"))))
++    };
++
++    let mut folders: Vec<PathBuf> = Vec::new();
++    if let Some(dir) = leftover(app) {
++        folders.push(dir);
++    }
++    if !names.is_empty() {
++        let roots = [
++            env("APPDATA"),
++            env("LOCALAPPDATA"),
++            format!(r"{}\Programs", env("LOCALAPPDATA")),
++            format!(r"{}\AppData\LocalLow", env("USERPROFILE")),
++            env("ProgramData"),
++            env("ProgramFiles"),
++            env("ProgramFiles(x86)"),
++            format!(r"{}\Microsoft\Windows\Start Menu\Programs", env("APPDATA")),
++            format!(r"{}\Microsoft\Windows\Start Menu\Programs", env("ProgramData")),
++        ];
++        for root in roots.iter().filter(|r| !r.is_empty()) {
++            for c in subdirs(std::path::Path::new(root)) {
++                let cn = name_of(&c);
++                if uninstall::is_named(&cn, &names) {
++                    folders.push(c);
++                } else if uninstall::is_named(&cn, &pubs) {
++                    let matched: Vec<PathBuf> = subdirs(&c).into_iter().filter(|g| uninstall::is_named(&name_of(g), &names)).collect();
++                    if matched.is_empty() {
++                        continue;
++                    }
++                    let everything = std::fs::read_dir(&c).map(|rd| rd.flatten().count()).unwrap_or(usize::MAX);
++                    if everything == matched.len() && uninstall::may_take_whole(&cn) {
++                        folders.push(c);
++                    } else {
++                        folders.extend(matched);
++                    }
++                }
++            }
++        }
++    }
++    // (one folder once, and not a folder inside another already found)
++    folders.sort_by_key(|p| p.to_string_lossy().to_ascii_lowercase());
++    folders.dedup_by_key(|p| p.to_string_lossy().to_ascii_lowercase());
++    let lower: Vec<String> = folders.iter().map(|p| p.to_string_lossy().to_ascii_lowercase()).collect();
++    let mut out: Vec<Leftover> = Vec::new();
++    for (i, f) in folders.iter().enumerate() {
++        let inside_other = lower.iter().enumerate().any(|(j, o)| j != i && lower[i].starts_with(&format!("{o}\\")));
++        if inside_other || !f.is_dir() || !safe_folder(f) {
++            continue;
++        }
++        out.push(Leftover { kind: LeftKind::Folder, path: f.to_string_lossy().into_owned(), bytes: dir_size(f) });
++    }
++
++    if !names.is_empty() {
++        for (root, machine, base) in [(CURRENT_USER, false, "Software"), (LOCAL_MACHINE, true, "SOFTWARE"), (LOCAL_MACHINE, true, r"SOFTWARE\WOW6432Node")] {
++            let Ok(top) = root.open(base) else { continue };
++            let Ok(children) = top.keys() else { continue };
++            let children: Vec<String> = children.collect();
++            for c in children {
++                if uninstall::is_named(&c, &names) {
++                    out.push(Leftover { kind: LeftKind::Key { machine }, path: format!(r"{base}\{c}"), bytes: None });
++                } else if uninstall::is_named(&c, &pubs) {
++                    let Ok(k) = top.open(&c) else { continue };
++                    let subs: Vec<String> = k.keys().map(|i| i.collect()).unwrap_or_default();
++                    let matched: Vec<&String> = subs.iter().filter(|g| uninstall::is_named(g, &names)).collect();
++                    if matched.is_empty() {
++                        continue;
++                    }
++                    let no_values = k.values().map(|mut v| v.next().is_none()).unwrap_or(false);
++                    if matched.len() == subs.len() && no_values && uninstall::may_take_whole(&c) {
++                        out.push(Leftover { kind: LeftKind::Key { machine }, path: format!(r"{base}\{c}"), bytes: None });
++                    } else {
++                        for g in matched {
++                            out.push(Leftover { kind: LeftKind::Key { machine }, path: format!(r"{base}\{c}\{g}"), bytes: None });
++                        }
++                    }
++                }
++            }
++        }
++    }
++    log::info!("apps: {} leftover(s) of {} found", out.len(), app.name);
++    out
++}
++
++/// How a removal of leftovers went.
++#[derive(Debug, Clone, Default)]
++pub struct LeftDone {
++    pub removed: usize,
++    /// What is still there (shown as [`Leftover::shown`]).
++    pub failed: Vec<String>,
++    /// Windows' administrator prompt (for the machine's keys) was refused.
++    pub declined: bool,
++}
++
++fn reg_exe(args: &[&str]) -> bool {
++    use std::os::windows::process::CommandExt;
++    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
++    std::process::Command::new("reg.exe").args(args).creation_flags(CREATE_NO_WINDOW).status().is_ok_and(|s| s.success())
++}
++
++fn key_exists(machine: bool, path: &str) -> bool {
++    let root = if machine { LOCAL_MACHINE } else { CURRENT_USER };
++    root.open(path).is_ok()
++}
++
++/// Removes the leftovers that were picked: folders to the Recycle Bin (Windows asks for an administrator's permission where one is
++/// needed); each key is first saved with `reg export` as a .reg file in `backup_dir` (opening it puts the key back), then deleted:
++/// the user's here, the machine's in one `cmd` run as administrator (one prompt for all of them). Call it off the UI thread.
++pub fn remove_leftovers(items: &[Leftover], backup_dir: &std::path::Path, label: &str) -> LeftDone {
++    let mut done = LeftDone::default();
++    let folders: Vec<PathBuf> = items.iter().filter(|i| i.kind == LeftKind::Folder).map(|i| PathBuf::from(&i.path)).collect();
++    if !folders.is_empty() {
++        if let Err(e) = crate::fileops::delete(&folders, false) {
++            log::warn!("apps: leftover folders: {e}");
++        }
++    }
++    let _ = std::fs::create_dir_all(backup_dir);
++    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
++    let safe_label: String = label.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
++    let mut machine_lines: Vec<String> = Vec::new();
++    for (n, it) in items.iter().enumerate() {
++        let LeftKind::Key { machine } = it.kind else { continue };
++        let file = backup_dir.join(format!("{safe_label}-{stamp}-{n}.reg"));
++        let file_s = file.to_string_lossy().into_owned();
++        let shown = it.shown();
++        if machine {
++            machine_lines.push(format!("reg export \"{shown}\" \"{file_s}\" /y >nul 2>&1 && reg delete \"{shown}\" /f >nul 2>&1"));
++        } else if reg_exe(&["export", &shown, &file_s, "/y"]) {
++            if let Err(e) = CURRENT_USER.remove_tree(&it.path) {
++                log::warn!("apps: {shown} could not be deleted: {e}");
++            }
++        } else {
++            // (no copy, no delete: a key is only removed once it can be put back)
++            log::warn!("apps: {shown} could not be saved; left in place");
++        }
++    }
++    if !machine_lines.is_empty() {
++        let script = std::env::temp_dir().join(format!("fro-leftovers-{stamp}.cmd"));
++        let body = format!("@echo off\r\n{}\r\n", machine_lines.join("\r\n"));
++        if std::fs::write(&script, body).is_ok() {
++            done.declined = !run_elevated_wait(&script);
++            let _ = std::fs::remove_file(&script);
++        }
++    }
++    for it in items {
++        let still = match it.kind {
++            LeftKind::Folder => std::path::Path::new(&it.path).exists(),
++            LeftKind::Key { machine } => key_exists(machine, &it.path),
++        };
++        if still {
++            done.failed.push(it.shown());
++        } else {
++            done.removed += 1;
++        }
++    }
++    log::info!("apps: leftovers of {label}: {} removed, {} still there", done.removed, done.failed.len());
++    done
++}
++
++/// Runs a .cmd as administrator (Windows asks) and waits for it; false when the prompt was refused or it could not start.
++fn run_elevated_wait(script: &std::path::Path) -> bool {
++    use windows::Win32::Foundation::CloseHandle;
++    use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
++    use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
++    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
++    use windows::core::PCWSTR;
++    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
++    let (verb, file, params) = (wide("runas"), wide("cmd.exe"), wide(&format!("/c \"\"{}\"\"", script.display())));
++    let mut info = SHELLEXECUTEINFOW {
++        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
++        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
++        lpVerb: PCWSTR(verb.as_ptr()),
++        lpFile: PCWSTR(file.as_ptr()),
++        lpParameters: PCWSTR(params.as_ptr()),
++        nShow: SW_HIDE.0,
++        ..Default::default()
++    };
++    unsafe {
++        if ShellExecuteExW(&mut info).is_err() {
++            return false;
++        }
++        if !info.hProcess.is_invalid() {
++            let _ = WaitForSingleObject(info.hProcess, INFINITE);
++            let _ = CloseHandle(info.hProcess);
++        }
++    }
++    true
 +}
 diff --git a/crates/rf-win/src/fro_clean.rs b/crates/rf-win/src/fro_clean.rs
 new file mode 100644
