@@ -516,7 +516,8 @@ $Install.Files = {
     Start-Process $app -ArgumentList '--background'
 
     # FRo Snip (lib\FRo-Snip.cs): its own small program, from sign-in; Win+Shift+S starts the
-    # screen snip of FRo Files (FRoFiles.exe --snip) whether FRo Files is open or not
+    # screen snip of FRo Files whether FRo Files is open or not. It keeps one FRoFiles.exe
+    # --snip-wait in the background (started, no window) so the snip comes at once
     try {
         if (Test-StartModOn) { throw 'not needed: FRo Start takes Win+Shift+S' }
         $snip = Get-CsTool 'FRo-Snip'

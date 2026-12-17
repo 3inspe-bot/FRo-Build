@@ -5,8 +5,12 @@
 //   FRo-Snip.exe            wait for Win+Shift+S (one copy per user session)
 //   FRo-Snip.exe --now      start a snip at once, as the key does
 //
-// The snip itself is FRo Files' own: "FRoFiles.exe --snip" opens it as a
-// separate process that ends when the snip is over.
+// The snip itself is FRo Files' own. So that it comes at once, FRo Snip keeps
+// one "FRoFiles.exe --snip-wait" in the background: FRo Files already started,
+// with no window, waiting for the signal (the event Local\FRo.Snip.Go) that
+// this program sets on the key. When no process waits, "FRoFiles.exe --snip"
+// opens the snip as a separate process that ends when the snip is over (slower:
+// a whole start of FRo Files), and the waiting one is started again for the next.
 //
 // Built by FRo Setup with the C# compiler of the .NET Framework that every
 // Windows has, so the playbook carries no ready-made program.
@@ -61,6 +65,13 @@ static class FRoSnip
     [DllImport("user32.dll", EntryPoint = "SendInput")] static extern uint SendInput32(uint n, INPUT32[] inputs, int size);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr OpenEvent(uint access, bool inherit, string name);
+    [DllImport("kernel32.dll")] static extern bool SetEvent(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+    // the signal of the waiting FRo Files (rf_win::snip::standby::EVENT); EVENT_MODIFY_STATE is enough to set it
+    const string GO = @"Local\FRo.Snip.Go";
+    const uint EVENT_MODIFY_STATE = 0x0002;
 
     static HookProc proc;   // kept: the hook calls it for as long as the program runs
     static uint mainThread;
@@ -80,6 +91,8 @@ static class FRoSnip
             proc = Hook;
             IntPtr hook = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
             if (hook == IntPtr.Zero) return 2;
+            // the waiting FRo Files, ready for the first press
+            if (!Waiting()) Run("--snip-wait");
             MSG msg;
             while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
             {
@@ -164,11 +177,36 @@ static class FRoSnip
         // one snip at a time: a second press while the first is still opening is dropped
         if ((DateTime.UtcNow - last).TotalMilliseconds < 800) return true;
         last = DateTime.UtcNow;
+        // the fast way: the waiting FRo Files takes the snip at once
+        IntPtr go = OpenEvent(EVENT_MODIFY_STATE, false, GO);
+        if (go != IntPtr.Zero)
+        {
+            bool set = SetEvent(go);
+            CloseHandle(go);
+            if (set) return true;
+        }
+        // nobody waits (it was closed, or not started yet): a snip of its own now, and the waiting one again a little later, so
+        // that the two starts do not slow each other down
+        if (!Run("--snip")) return false;
+        new Thread(() => { Thread.Sleep(4000); if (!Waiting()) Run("--snip-wait"); }) { IsBackground = true }.Start();
+        return true;
+    }
+
+    static bool Waiting()
+    {
+        IntPtr go = OpenEvent(EVENT_MODIFY_STATE, false, GO);
+        if (go == IntPtr.Zero) return false;
+        CloseHandle(go);
+        return true;
+    }
+
+    static bool Run(string arg)
+    {
         string exe = FindFiles();
         if (exe == null) return false;
         try
         {
-            var psi = new ProcessStartInfo(exe, "--snip");
+            var psi = new ProcessStartInfo(exe, arg);
             psi.UseShellExecute = false;
             psi.WorkingDirectory = Path.GetDirectoryName(exe);
             Process.Start(psi);

@@ -8860,7 +8860,7 @@ index 94490912..9cb7c058 100644
      if s.donate_never || star_due(s) || s.first_start_ms == 0 || s.starts < 40 {
          return false;
 diff --git a/crates/rf-app/src/lib.rs b/crates/rf-app/src/lib.rs
-index 9b1e391a..205cd0b8 100644
+index 9b1e391a..fd808eb0 100644
 --- a/crates/rf-app/src/lib.rs
 +++ b/crates/rf-app/src/lib.rs
 @@ -74,6 +74,8 @@ mod open_rules_page;
@@ -8975,7 +8975,7 @@ index 9b1e391a..205cd0b8 100644
      let pick = (std::env::args().nth(1).as_deref() == Some("--pick")).then(|| std::env::args().nth(2)).flatten();
      // `--bar-preview`: our taskbar, as an ordinary window (see taskbar_preview)
      // `--desktop-preview`: our desktop, as an ordinary window (see shell::desktop); treated like the bar preview everywhere below
-@@ -1118,13 +1120,13 @@ pub fn main() {
+@@ -1118,14 +1120,15 @@ pub fn main() {
          }
      }
      // Cache the registry state for the settings page (read once, off the hot path).
@@ -8985,13 +8985,16 @@ index 9b1e391a..205cd0b8 100644
      // The dock is a side process that only reads: it neither re-points the registrations nor cleans the main app's temp copies.
      // (nor from the switcher preview, a try-out of one window: it re-points nothing in the registry, config directory or not)
      // (nor from a portable copy while the installed one is there: those registrations are the installed copy's, discussion 1208)
++    // (FRo: nor from the screen snip, a process of its own that only snips)
      let portable_beside_installed = rf_win::portable::data_dir().is_some()
 -        && std::env::var_os("LOCALAPPDATA").is_some_and(|d| std::path::Path::new(&d).join(r"rustyfiles\current\rustyfiles.exe").is_file());
+-    let registers = pick.is_none() && !dock && !switcher_preview && std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() && !portable_beside_installed;
 +        && std::env::var_os("LOCALAPPDATA").is_some_and(|d| std::path::Path::new(&d).join(r"rustyfiles\current\FRoFiles.exe").is_file());
-     let registers = pick.is_none() && !dock && !switcher_preview && std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() && !portable_beside_installed;
++    let registers = pick.is_none() && !dock && !snip_only && !switcher_preview && std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() && !portable_beside_installed;
      std::thread::spawn(move || {
          // copies opened/copied out of archives days ago, and drops from archivers a transfer never finished with
-@@ -1162,7 +1164,7 @@ pub fn main() {
+         if !dock {
+@@ -1162,7 +1165,7 @@ pub fn main() {
          crate::admin_helper::refresh_state();
      });
  
@@ -9000,7 +9003,7 @@ index 9b1e391a..205cd0b8 100644
      // first (issue 125). Only plain folders that are there (one that is gone is passed over without a word), after a first argument that
      // was one too.
      let more_folders: Vec<String> = if matches!(start, Some(Location::Path(_))) && select.is_none() {
-@@ -1248,7 +1250,7 @@ pub fn main() {
+@@ -1248,7 +1251,7 @@ pub fn main() {
              if !background_start && !no_window {
                  crate::i18n::set(settings::Settings::load().language);
                  rf_win::single_instance::notice(
@@ -9009,6 +9012,14 @@ index 9b1e391a..205cd0b8 100644
                      t!("rustyfiles zaten yönetici olarak çalışıyor ve normal açılan bir rustyfiles ona ulaşamıyor. O pencereyi kullanın ya da onu kapatıp rustyfiles'ı yeniden açın."),
                  );
              }
+@@ -1402,6 +1405,7 @@ pub fn main() {
+             // the dock: three islands, no main window
+             None if dock => dock::run(dock_messages.take(), cx),
+             // the screen snip alone: it ends by itself when it is over
++            None if snip_only && snip::is_wait_arg(std::env::args().nth(1).as_deref()) => snip::run_standby(cx),
+             None if snip_only => snip::run_standalone(cx),
+             // started for the quick search only: no main window (it quits when that closes,
+             // unless running in the background)
 diff --git a/crates/rf-app/src/logfile.rs b/crates/rf-app/src/logfile.rs
 index ab407747..90981920 100644
 --- a/crates/rf-app/src/logfile.rs
@@ -9446,7 +9457,7 @@ index ab57c236..0e76e98e 100644
          Sub::Admin => "admin",
          Sub::Developer => "developer",
 diff --git a/crates/rf-app/src/settings_view.rs b/crates/rf-app/src/settings_view.rs
-index 722091ad..81ce9124 100644
+index 722091ad..946717b4 100644
 --- a/crates/rf-app/src/settings_view.rs
 +++ b/crates/rf-app/src/settings_view.rs
 @@ -41,10 +41,12 @@ pub enum Page {
@@ -9490,7 +9501,19 @@ index 722091ad..81ce9124 100644
          _ => Page::Look,
      }
  }
-@@ -5472,7 +5480,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+@@ -584,6 +592,11 @@ pub fn open_place(place: Place, cx: &mut App) {
+     ui(cx).at = place;
+ }
+ 
++/// FRo: the category Settings stands in (None before Settings was ever shown); the sidebar's "Apps and cleanup" row is lit by it.
++pub fn current_cat(cx: &App) -> Option<Cat> {
++    cx.try_global::<Ui>().map(|u| u.at.cat)
++}
++
+ /// Whether Settings shows a page (else the search's results): no query, or a result picked for this very query.
+ fn shows_page(query: &str, result_for: Option<&str>) -> bool {
+     query.is_empty() || result_for == Some(query)
+@@ -5472,7 +5485,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
              move |_, cx| {
                  look_update(cx, |s| s.look_system_wide = !on);
                  if let Some(exe) = crate::look::ipc::exe() {
@@ -9499,7 +9522,7 @@ index 722091ad..81ce9124 100644
                          log::warn!("DirectLook start with Windows: {e}");
                      }
                  }
-@@ -5993,7 +6001,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+@@ -5993,7 +6006,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
      part_at(out.len(), Sub::FilesArchives);
      out.extend(archives);
      part_at(out.len(), Sub::Integration);
@@ -9508,7 +9531,7 @@ index 722091ad..81ce9124 100644
      out.push(card(
          p,
          L::FolderOpen,
-@@ -6001,7 +6009,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+@@ -6001,7 +6014,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
          Some(if has_dll {
              t!("Uygulamaların dosya açma, kaydetme ve klasör seçme pencereleri rustyfiles ile açılır. Pencereye kendi seçeneklerini ekleyen uygulamalarda Windows'un penceresi açılır. Açık uygulamalarda, yeniden başlatınca geçerli olur.")
          } else {
@@ -9517,7 +9540,7 @@ index 722091ad..81ce9124 100644
          }),
          switch("dlg", p, dialogs_on, move |window, _| {
              if !has_dll && !dialogs_on {
-@@ -6131,7 +6139,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+@@ -6131,7 +6144,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
              p,
              L::ScrollText,
              t!("Günlük dosyası"),
@@ -9526,7 +9549,7 @@ index 722091ad..81ce9124 100644
              button("log-open", p, t!("Klasörde göster"), |_, cx| {
                  if let Some(path) = crate::logfile::path() {
                      // (after this window's own update: a window cannot be given a tab while it handles the click, and a second
-@@ -6303,9 +6311,13 @@ fn download_update_now(cx: &mut App) {
+@@ -6303,9 +6316,13 @@ fn download_update_now(cx: &mut App) {
      .detach();
  }
  
@@ -9540,7 +9563,7 @@ index 722091ad..81ce9124 100644
  const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
  const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
  
-@@ -6368,19 +6380,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+@@ -6368,19 +6385,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
          card(
              p,
              L::FolderOpen,
@@ -9564,7 +9587,7 @@ index 722091ad..81ce9124 100644
          div()
              .px_1()
              .text_xs()
-@@ -6413,6 +6419,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+@@ -6413,6 +6424,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
              None,
              move || {
                  [
@@ -9768,7 +9791,7 @@ index 77c1ce2d..28c38c90 100644
  use std::io::Write as _;
  
 diff --git a/crates/rf-app/src/snip/mod.rs b/crates/rf-app/src/snip/mod.rs
-index 74548db8..05fdccab 100644
+index 74548db8..119d77bd 100644
 --- a/crates/rf-app/src/snip/mod.rs
 +++ b/crates/rf-app/src/snip/mod.rs
 @@ -5,7 +5,7 @@
@@ -9780,7 +9803,7 @@ index 74548db8..05fdccab 100644
  //!   forward to a running rustyfiles and needs neither the dock nor the key layer.
  //!
  //! WHAT RUNS WHEN. Nothing exists until a snip is asked for: no thread, no hook, no window, no memory. A snip is: one thread takes the
-@@ -58,7 +58,7 @@ use notice::NoticeView;
+@@ -58,12 +58,20 @@ use notice::NoticeView;
  use overlay::OverlayView;
  use toolbar::ToolbarView;
  
@@ -9788,8 +9811,92 @@ index 74548db8..05fdccab 100644
 +/// `FRoFiles.exe --snip`.
  pub const ARG: &str = "--snip";
  
- /// Whether the first command-line argument asks for the standalone snip.
-@@ -515,6 +515,13 @@ pub fn settings_cards(p: &crate::theme::Palette, s: &Settings) -> Vec<AnyElement
+-/// Whether the first command-line argument asks for the standalone snip.
++/// FRo: `FRoFiles.exe --snip-wait`: the app started and waiting, with no window, for FRo Snip's signal ([`run_standby`]).
++pub const WAIT_ARG: &str = "--snip-wait";
++
++/// Whether the first command-line argument asks for the standalone snip (now, or waiting for the key).
+ pub fn is_arg(first: Option<&str>) -> bool {
+-    first == Some(ARG)
++    first == Some(ARG) || first == Some(WAIT_ARG)
++}
++
++/// Whether it is the snip that waits.
++pub fn is_wait_arg(first: Option<&str>) -> bool {
++    first == Some(WAIT_ARG)
+ }
+ 
+ /// A picture is being taken (between the key and the overlay).
+@@ -72,6 +80,8 @@ static CAPTURING: AtomicBool = AtomicBool::new(false);
+ static WORKING: AtomicUsize = AtomicUsize::new(0);
+ /// This process is `--snip`: it ends when the snip is over.
+ static STANDALONE: AtomicBool = AtomicBool::new(false);
++/// FRo: this process is `--snip-wait`: it stays, and gives its memory back after each snip.
++static STANDBY: AtomicBool = AtomicBool::new(false);
+ 
+ /// What the overlay's windows share: the model (the mode, the drag, the highlight) and the pictures.
+ pub struct State {
+@@ -102,10 +112,13 @@ impl Global for NoticeHost {}
+ 
+ /// A snip is over; a `--snip` process has nothing more to do when nothing of it is left.
+ fn ended(cx: &mut App) {
+-    if STANDALONE.load(Ordering::Relaxed)
+-        && plan::nothing_left(CAPTURING.load(Ordering::Relaxed), WORKING.load(Ordering::Relaxed), cx.has_global::<Session>(), cx.has_global::<NoticeHost>())
+-    {
++    let nothing_left =
++        plan::nothing_left(CAPTURING.load(Ordering::Relaxed), WORKING.load(Ordering::Relaxed), cx.has_global::<Session>(), cx.has_global::<NoticeHost>());
++    if STANDALONE.load(Ordering::Relaxed) && nothing_left {
+         cx.quit();
++    } else if STANDBY.load(Ordering::Relaxed) && nothing_left {
++        // (the pictures are gone: the pages they took go back to Windows while the process waits)
++        rf_win::memory::trim_working_set();
+     }
+ }
+ 
+@@ -128,6 +141,42 @@ pub fn run_standalone(cx: &mut App) {
+     ended(cx);
+ }
+ 
++/// FRo: `--snip-wait`: the app is started, there is no window, and a thread waits for FRo Snip's signal; each signal is a snip, as
++/// the key would start one. Only one process waits (a second finds the signal taken and ends). It ends with the session.
++pub fn run_standby(cx: &mut App) {
++    let Some(signal) = rf_win::snip::standby::claim() else {
++        log::info!("snip: another process waits already");
++        cx.quit();
++        return;
++    };
++    STANDBY.store(true, Ordering::Relaxed);
++    let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
++    let spawned = std::thread::Builder::new().name("rf-snip-standby".into()).spawn(move || {
++        while signal.wait() {
++            if tx.unbounded_send(()).is_err() {
++                break;
++            }
++        }
++    });
++    if let Err(e) = spawned {
++        log::warn!("snip: the waiting thread could not be started: {e}");
++        cx.quit();
++        return;
++    }
++    cx.spawn(async move |cx| {
++        use futures::StreamExt as _;
++        while rx.next().await.is_some() {
++            cx.update(|cx| {
++                // (the settings may have changed in FRo Files since: the save and the sound follow them)
++                cx.set_global(Settings::load());
++                start(cx);
++            });
++        }
++    })
++    .detach();
++    rf_win::memory::trim_working_set();
++}
++
+ /// Starts a snip after `wait` (the control centre's button: its panel is put away first, so that it is not in the picture).
+ pub fn start_after(wait: Duration, cx: &mut App) {
+     cx.spawn(async move |cx| {
+@@ -515,13 +564,20 @@ pub fn settings_cards(p: &crate::theme::Palette, s: &Settings) -> Vec<AnyElement
              Some(t!("Bir alan seçip bırakınca kısa, yumuşak bir ses duyulur.")),
              crate::settings_view::sw("snip-sound", p, s.snip_sound, |s, v| s.snip_sound = v),
          ),
@@ -9803,7 +9910,30 @@ index 74548db8..05fdccab 100644
      ]
  }
  
-@@ -543,6 +550,7 @@ mod tests {
+ #[cfg(test)]
+ mod tests {
+     // (explicit names: a glob would bring in the toolkit's `test` attribute)
+-    use super::{Settings, WindowBackgroundAppearance, hidden_popup, is_arg};
++    use super::{Settings, WindowBackgroundAppearance, hidden_popup, is_arg, is_wait_arg};
+ 
+     #[test]
+     fn only_the_exact_argument_starts_the_standalone_snip() {
+@@ -531,6 +587,14 @@ mod tests {
+         assert!(!is_arg(None));
+     }
+ 
++    #[test]
++    fn the_waiting_snip_has_its_own_argument() {
++        assert!(is_arg(Some("--snip-wait")));
++        assert!(is_wait_arg(Some("--snip-wait")));
++        assert!(!is_wait_arg(Some("--snip")));
++        assert!(!is_wait_arg(None));
++    }
++
+     #[test]
+     fn the_overlay_windows_are_made_hidden_and_never_take_the_focus() {
+         let o = hidden_popup(1.0, 2.0, 300.0, 200.0, None, WindowBackgroundAppearance::Opaque);
+@@ -543,6 +607,7 @@ mod tests {
          let mut s = Settings::default();
          assert!(!s.snip_autosave, "nothing changes for a user who does not ask");
          assert!(s.snip_sound, "the snip sound is on until turned off");
@@ -9941,7 +10071,7 @@ index 9854621f..5be6afe8 100644
  //!
  //! WHY ITS OWN PROCESS. The release profile aborts on a panic, and a graphics driver can crash outright: whichever of them happens
 diff --git a/crates/rf-app/src/workspace.rs b/crates/rf-app/src/workspace.rs
-index 753f9c41..161f27fa 100644
+index 753f9c41..f3c4b1ed 100644
 --- a/crates/rf-app/src/workspace.rs
 +++ b/crates/rf-app/src/workspace.rs
 @@ -2300,7 +2300,7 @@ impl Workspace {
@@ -9971,7 +10101,57 @@ index 753f9c41..161f27fa 100644
              let restore_focus = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>, prefer_name: bool| {
                  if prefer_name && let Some(s) = this.picker() {
                      s.name.update(cx, |st, cx| st.focus(window, cx));
-@@ -9978,7 +9978,7 @@ impl Render for Workspace {
+@@ -7996,13 +7996,48 @@ impl Workspace {
+                 bottom.push(row.into_any_element());
+             }
+         }
++        // FRo: "Apps and cleanup" (the Settings category with Remove apps and Cleanup) has a row of its own, between the Recycle Bin
++        // and Settings; it opens Settings on that category, and Settings is lit only while it shows another one
++        let on_tools = cur == Location::Settings && crate::settings_view::current_cat(cx) == Some(crate::settings_nav::Cat::Tools);
++        let tools_row = self.sidebar_item(
++            "sb-fro-tools".into(),
++            L::Sparkles,
++            p.text_secondary,
++            t!("Uygulamalar ve temizlik").into(),
++            Location::Settings,
++            on_tools,
++            false,
++            None,
++            p,
++            cx,
++            &[],
++        );
++        // (the place is set as the button goes down; the row's own click, on release, then opens Settings, which shows it)
++        bottom.push(
++            div()
++                .on_mouse_down(
++                    MouseButton::Left,
++                    cx.listener(|_, _: &MouseDownEvent, window, cx| {
++                        crate::settings_view::open_place(crate::settings_nav::Place::cat(crate::settings_nav::Cat::Tools), cx);
++                        window.refresh();
++                    }),
++                )
++                .on_mouse_down(
++                    MouseButton::Middle,
++                    cx.listener(|_, _: &MouseDownEvent, _, cx| {
++                        crate::settings_view::open_place(crate::settings_nav::Place::cat(crate::settings_nav::Cat::Tools), cx);
++                    }),
++                )
++                .child(tools_row)
++                .into_any_element(),
++        );
+         let settings = self.sidebar_item(
+             "sb-settings".into(),
+             L::Settings,
+             p.text_secondary,
+             t!("Ayarlar").into(),
+             Location::Settings,
+-            cur == Location::Settings,
++            cur == Location::Settings && !on_tools,
+             false,
+             None,
+             p,
+@@ -9978,7 +10013,7 @@ impl Render for Workspace {
          });
          // Taskbar title follows the active folder. With a plain hyphen, as Windows' own titles have ("Downloads - File Explorer");
          // the em dash was the odd one out on the taskbar and in Alt+Tab (discussion 861).
@@ -9980,7 +10160,7 @@ index 753f9c41..161f27fa 100644
          if title != self.last_title {
              window.set_window_title(&title);
              self.last_title = title;
-@@ -10657,7 +10657,7 @@ impl Render for Workspace {
+@@ -10657,7 +10692,7 @@ impl Render for Workspace {
                                          return;
                                      }
                                      let Some(s) = this.picker() else { return };
@@ -12299,6 +12479,75 @@ index 68e2bcce..bbe01b9f 100644
  /// list: asked only when the hand-over found nobody to talk to.
  pub fn elevated_copy_runs() -> bool {
      !elevation_of(None).unwrap_or(false) && same_program_runs_elevated()
+diff --git a/crates/rf-win/src/snip/mod.rs b/crates/rf-win/src/snip/mod.rs
+index 78348b6a..664bfa2e 100644
+--- a/crates/rf-win/src/snip/mod.rs
++++ b/crates/rf-win/src/snip/mod.rs
+@@ -12,6 +12,7 @@
+ //! | `clip.rs` | the order of clipboard calls over a small trait | a fake that records; the real clipboard is never touched by a test |
+ //! | `capture.rs` | `BitBlt` of every monitor (and the window list), why GDI | the pure window filter; the capture itself by the probe |
+ //! | `escape.rs` | Escape taken away from the program under the overlay (a hook for that one key, only while the overlay is up) | the pure state machine and the decision; never run against a real keyboard here |
++//! | `standby.rs` | FRo: the named event FRo Snip sets for the process that waits with the app started (`--snip-wait`) | never run here |
+ //! | `place.rs` | turns a toolkit window into a topmost cover of one monitor and holds its rectangle | the pure guard; never run against a real window here |
+ //!
+ //! WHAT RUNS WHEN. Nothing exists until a snip is asked for: no thread, no hook of its own, no window, no memory. A snip costs one
+@@ -27,3 +28,4 @@ pub mod geom;
+ pub mod model;
+ pub mod place;
+ pub mod save;
++pub mod standby;
+diff --git a/crates/rf-win/src/snip/standby.rs b/crates/rf-win/src/snip/standby.rs
+new file mode 100644
+index 00000000..2a425c53
+--- /dev/null
++++ b/crates/rf-win/src/snip/standby.rs
+@@ -0,0 +1,46 @@
++//! FRo: the snip that waits. FRo Snip (the small program that takes Win+Shift+S) keeps one `FRoFiles.exe --snip-wait` in the
++//! background; that process has the app already started and only waits for this signal, so the overlay comes at once instead of after
++//! a whole start of FRo Files. The signal is a named event of the user's session: the waiting process makes it, FRo Snip opens it
++//! and sets it. When it is not there (no process waits), FRo Snip starts `FRoFiles.exe --snip` as before.
++
++use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0};
++use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
++use windows::core::PCWSTR;
++
++use crate::wide::wide;
++
++/// The event's name; FRo Snip (`installer/lib/FRo-Snip.cs` of FRo Build) uses the same.
++pub const EVENT: &str = r"Local\FRo.Snip.Go";
++
++/// The event, held by the one waiting process.
++pub struct Signal(HANDLE);
++
++// (a kernel handle: it may be waited on from any thread)
++unsafe impl Send for Signal {}
++
++impl Drop for Signal {
++    fn drop(&mut self) {
++        let _ = unsafe { CloseHandle(self.0) };
++    }
++}
++
++/// Makes the event. `None` when another process waits already (the event was there) or it could not be made.
++pub fn claim() -> Option<Signal> {
++    let name = wide(EVENT);
++    unsafe {
++        // (auto-reset: one press, one snip)
++        let h = CreateEventW(None, false, false, PCWSTR(name.as_ptr())).ok()?;
++        if GetLastError() == ERROR_ALREADY_EXISTS {
++            let _ = CloseHandle(h);
++            return None;
++        }
++        Some(Signal(h))
++    }
++}
++
++impl Signal {
++    /// Waits until FRo Snip sets the event; false if the wait itself failed.
++    pub fn wait(&self) -> bool {
++        unsafe { WaitForSingleObject(self.0, INFINITE) == WAIT_OBJECT_0 }
++    }
++}
 diff --git a/crates/rf-win/src/startup/gate.rs b/crates/rf-win/src/startup/gate.rs
 index 31cd291c..6923a521 100644
 --- a/crates/rf-win/src/startup/gate.rs
