@@ -1,6 +1,6 @@
 <#
-  FRo Update, by F4RIS: updates an FRo app to the newest published FRo build
-  (https://github.com/3inspe-bot/FRo-Build/releases/latest), the original app's code with the
+  FRo Update, by F4RIS: updates an FRo app to the newest FRo build
+  (https://github.com/3inspe-bot/FRo-Build/releases), the original app's code with the
   FRo changes, so that the app stays FRo. The apps' own update buttons run it: their original
   updaters would install the original app (Argus, rustyfiles...) over the FRo one.
 
@@ -48,17 +48,27 @@ if (-not $admin) {
 
 # The number of an FRo build: test-12 and build-12 are both run 12 of the build
 function Get-BuildNumber([string]$Tag) {
-    if ($Tag -match '^(test|build)-(\d+)$') { return [int]$Matches[2] }
+    if ($Tag -match '^(test|build|auto)-(\d+)$') { return [int]$Matches[2] }
     return -1
 }
 
 Say "FRo Update, by F4RIS: $Name" 'White'
 Say ''
+# The newest FRo build with this app: the highest-numbered build-N, test-N or auto-N (GitHub's run
+# numbers), from test-10 on, the first with FRo Update (an older FRo Install cannot record a build)
 try {
-    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ 'User-Agent' = 'FRo-Update'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 30
+    $all = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=100" -Headers @{ 'User-Agent' = 'FRo-Update'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 30
 } catch {
     Say "Could not reach GitHub: $($_.Exception.Message)" 'Red'
     Done 1 10
+}
+$rel = @($all | Where-Object {
+        -not $_.draft -and (Get-BuildNumber ([string]$_.tag_name)) -ge 10 -and
+        @($_.assets.name) -contains "FRo-$App.zip" -and @($_.assets.name) -contains 'FRo-Installer.zip' -and @($_.assets.name) -contains 'SHA256SUMS.txt'
+    } | Sort-Object { Get-BuildNumber ([string]$_.tag_name) } -Descending)[0]
+if (-not $rel) {
+    Say "No FRo build has $Name yet." 'Yellow'
+    Done 0 5
 }
 $tag = [string]$rel.tag_name
 $date = ([datetime]$rel.published_at).ToLocalTime().ToString('yyyy-MM-dd')
@@ -74,7 +84,7 @@ if (-not $Force) {
         Done 0
     }
     if ($installed -and (Get-BuildNumber $installed) -gt (Get-BuildNumber $tag)) {
-        Say "$Name is newer than the newest published FRo build (a test build): nothing to update." 'Green'
+        Say "$Name is newer than the newest FRo build: nothing to update." 'Green'
         Done 0
     }
     if (-not $installed) {

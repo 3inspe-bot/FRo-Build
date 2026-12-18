@@ -3,8 +3,10 @@
 // FRo changes, built on GitHub, so that each app stays FRo. It runs only when it is opened: by
 // an app's update button (FRoUpdate.exe --app TManager), or from Start. It never runs by itself.
 //
-// The newest build of an app is the newest of: the published release (releases/latest) and the
-// automatic builds (auto-N), which GitHub makes when an original app has new code. FRo Install
+// The newest build of an app is the highest-numbered FRo build that has it: a published release
+// (build-N), a test build (test-N) or an automatic build (auto-N); the numbers are GitHub's run
+// numbers, so a higher one is always newer. Builds older than FRo Update itself (FirstBuild) are
+// never offered: their FRo Install cannot record a build, and their apps predate it. FRo Install
 // (FRo-Install.ps1 of that build) installs it, and records the build in HKLM\SOFTWARE\FRo\Apps.
 //
 // Compiled by FRo Install with the .NET Framework's C# compiler (C# 5).
@@ -290,24 +292,26 @@ namespace FRo
             return rel;
         }
 
-        // The candidates: the published release and the automatic builds (auto-N), each with FRo Install
+        // The first FRo build with FRo Update (test-10): nothing older is ever installed by it.
+        const int FirstBuild = 10;
+
+        // The candidates: every FRo build (build-N, test-N, auto-N) from FirstBuild on, each with FRo Install
         static List<Release> Candidates()
         {
             var json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
             var found = new List<Release>();
-            try
+            for (int page = 1; page <= 4; page++)
             {
-                var latest = ToRelease(json.Deserialize<Dictionary<string, object>>(Get("https://api.github.com/repos/" + Repo + "/releases/latest")));
-                found.Add(latest);
+                var list = json.Deserialize<ArrayList>(Get("https://api.github.com/repos/" + Repo + "/releases?per_page=100&page=" + page));
+                foreach (Dictionary<string, object> r in list)
+                {
+                    if (r["draft"] is bool && (bool)r["draft"]) continue;
+                    var rel = ToRelease(r);
+                    if (rel.Number >= FirstBuild && found.All(f => f.Tag != rel.Tag)) found.Add(rel);
+                }
+                if (list.Count < 100) break;
             }
-            catch (WebException) { }   // nothing published yet
-            foreach (Dictionary<string, object> r in json.Deserialize<ArrayList>(Get("https://api.github.com/repos/" + Repo + "/releases?per_page=50")))
-            {
-                var rel = ToRelease(r);
-                if (rel.Tag != null && rel.Tag.StartsWith("auto-") && !(r["draft"] is bool && (bool)r["draft"]) && found.All(f => f.Tag != rel.Tag))
-                    found.Add(rel);
-            }
-            return found.Where(f => f.Number >= 0 && f.Assets.Contains("FRo-Installer.zip") && f.Assets.Contains("SHA256SUMS.txt")).ToList();
+            return found.Where(f => f.Assets.Contains("FRo-Installer.zip") && f.Assets.Contains("SHA256SUMS.txt")).ToList();
         }
 
         void Check()

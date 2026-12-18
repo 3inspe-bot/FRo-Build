@@ -11,6 +11,20 @@ index 0d109d92..c016a4d9 100644
  repository = "https://github.com/Ray-lea/Argus"
  homepage = "https://argustask.com"
  
+diff --git a/build-support/build-version.rs b/build-support/build-version.rs
+index 72070ea6..ae4eed45 100644
+--- a/build-support/build-version.rs
++++ b/build-support/build-version.rs
+@@ -50,6 +50,9 @@ pub fn detect() -> BuildVersion {
+     let count = git(&["rev-list", "--count", "HEAD"]).and_then(|count| count.parse::<u32>().ok());
+     let metadata = match env::var("ARGUS_BUILD_METADATA") {
+         Ok(metadata) => Some(metadata.trim().to_owned()).filter(|m| !m.is_empty()),
++        // FRo TManager shows the version of the Argus it is built on, as a release does (0.9.1, not
++        // 0.9.1+1952.g235bfbc): its builds are FRo's, named by their FRo build, not by a commit.
++        Err(_) if true => None,
+         Err(_) => {
+             let release = git(&["tag", "--points-at", "HEAD"])
+                 .is_some_and(|tags| tags.lines().any(|tag| tag == format!("v{version}")));
 diff --git a/build-support/windows-runtime.rs b/build-support/windows-runtime.rs
 index 49b93e96..c65d531d 100644
 --- a/build-support/windows-runtime.rs
