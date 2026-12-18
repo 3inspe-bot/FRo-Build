@@ -83,6 +83,13 @@ if ($NoApps) { $Apps = @($Apps | Where-Object { $_ -eq 'Mods' }) }
 # ------------------------------------------------------------------ helpers
 function Say([string]$m, [string]$c = 'Gray') { Write-Host $m -ForegroundColor $c }
 
+# A registry key, made only when it is missing. (New-Item -Force on a key that exists deletes it with
+# all its values and makes it again: it wiped the build records of the other FRo apps, the playbook's
+# policies, FRo Mods' settings, other programs' startup entries and Open with lists.)
+function New-Key([string[]]$Path) {
+    foreach ($p in $Path) { if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -Force | Out-Null } }
+}
+
 function Run([string]$Exe, [object[]]$A = @()) {
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { & $Exe @A 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { $_ } } | Out-Host }
@@ -173,7 +180,7 @@ function Save-DefaultApps {
     [void]$x.AppendLine('</DefaultAssociations>')
     [IO.File]::WriteAllText($DefaultAppsXml, $x.ToString(), (New-Object Text.UTF8Encoding($false)))
     $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
-    New-Item -Path $pol -Force | Out-Null
+    New-Key $pol
     Set-ItemProperty $pol 'DefaultAssociationsConfiguration' $DefaultAppsXml
     # and for users who sign in for the first time
     & dism.exe /Online /Import-DefaultAppAssociations:"$DefaultAppsXml" /Quiet /NoRestart | Out-Null
@@ -213,7 +220,7 @@ function Install-Package([string]$Dir) {
     $deps = @(Get-ChildItem $Dir -Recurse -Include *.appx, *.msix -ErrorAction SilentlyContinue |
         Where-Object { $_.DirectoryName -match '\\Dependencies(\\x64)?$' } | ForEach-Object { $_.FullName })
     $unlock = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
-    New-Item -Path $unlock -Force | Out-Null
+    New-Key $unlock
     Set-ItemProperty -Path $unlock -Name 'AllowAllTrustedApps' -Value 1 -Type DWord
     $add = @{ Path = $pkg.FullName; ForceApplicationShutdown = $true; ForceUpdateFromAnyVersion = $true }
     if ($deps.Count) { $add.DependencyPath = $deps }
@@ -318,7 +325,7 @@ function Get-CsTool([string]$Name) {
 function Set-Redirect([string]$Image, [string]$Mode, [string]$Target) {
     $exe = Get-CsTool 'FRo-Redirect'
     $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$Image"
-    New-Item -Path $key -Force | Out-Null
+    New-Key $key
     Set-ItemProperty $key 'Debugger' "`"$exe`" $Mode $Target"
     Say "      $Image opens $Target"
 }
@@ -462,7 +469,7 @@ $Install.TManager = {
     }
     # 3) else Windows starts FRoTManager.exe in place of taskmgr.exe directly
     if (-not (Get-ItemProperty $ifeo -ErrorAction SilentlyContinue).Debugger) {
-        New-Item -Path $ifeo -Force | Out-Null
+        New-Key $ifeo
         Set-ItemProperty $ifeo 'Debugger' "`"$exe`""
     }
     Get-Process Taskmgr, FRoTManager -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -527,10 +534,10 @@ $Install.Files = {
     New-Item -Path "$caps\FileAssociations" -Force | Out-Null
     Set-ItemProperty $caps 'ApplicationName' 'FRo Files'
     Set-ItemProperty $caps 'ApplicationDescription' 'FRo Files'
-    New-Item -Path 'HKCU:\Software\RegisteredApplications' -Force | Out-Null
+    New-Key 'HKCU:\Software\RegisteredApplications'
     Set-ItemProperty 'HKCU:\Software\RegisteredApplications' 'FRoFiles' 'Software\FRo Files\Capabilities'
     foreach ($e in $ArchiveExts) {
-        New-Item -Path "$cls\$e\OpenWithProgids" -Force | Out-Null
+        New-Key "$cls\$e\OpenWithProgids"
         New-ItemProperty -Path "$cls\$e\OpenWithProgids" -Name $prog -Value '' -PropertyType String -Force | Out-Null
         Set-ItemProperty "$caps\FileAssociations" $e $prog
     }
@@ -538,7 +545,7 @@ $Install.Files = {
 
     # Starts with Windows, in the background
     $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    New-Item -Path $run -Force | Out-Null
+    New-Key $run
     Set-ItemProperty $run 'FRo Files' "`"$app`" --background"
     # FRo Look is not started with Windows: FRo Files starts it when a file is previewed (one process less)
     Remove-ItemProperty $run 'FRo Look' -ErrorAction SilentlyContinue
@@ -576,7 +583,7 @@ $Install.Photos = {
     $un = Join-Path $dest 'Uninstall-FRo.ps1'
     Copy-Item (Join-Path $Here 'Uninstall-FRo.ps1') $un -Force
     $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FRo.Photos'
-    New-Item -Path $key -Force | Out-Null
+    New-Key $key
     Set-ItemProperty $key DisplayName 'FRo Photos'; Set-ItemProperty $key Publisher 'F4RIS'
     Set-ItemProperty $key DisplayIcon "$exe,0"; Set-ItemProperty $key InstallLocation $dest
     Set-ItemProperty $key UninstallString "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$un`" -App Photos"
@@ -587,7 +594,7 @@ $Install.Photos = {
     $cap = 'HKLM:\SOFTWARE\FRoPhotos\Capabilities'
     New-Item -Path "$cap\FileAssociations" -Force | Out-Null
     Set-ItemProperty $cap ApplicationName 'FRo Photos'; Set-ItemProperty $cap ApplicationDescription 'FRo Photos image viewer'
-    New-Item -Path 'HKLM:\SOFTWARE\RegisteredApplications' -Force | Out-Null
+    New-Key 'HKLM:\SOFTWARE\RegisteredApplications'
     Set-ItemProperty 'HKLM:\SOFTWARE\RegisteredApplications' 'FRoPhotos' 'SOFTWARE\FRoPhotos\Capabilities'
     foreach ($e in $ImageExts) {
         $prog = 'FRoPhotos.AssocFile.' + $e.TrimStart('.').ToUpperInvariant()
@@ -599,7 +606,7 @@ $Install.Photos = {
         New-Item -Path "$cls\$prog\DefaultIcon" -Force | Out-Null
         Set-ItemProperty "$cls\$prog\DefaultIcon" '(default)' $icon
         Set-ItemProperty "$cls\$prog\shell\open\command" '(default)' "`"$exe`" `"%1`""
-        New-Item -Path "$cls\$e\OpenWithProgids" -Force | Out-Null
+        New-Key "$cls\$e\OpenWithProgids"
         New-ItemProperty -Path "$cls\$e\OpenWithProgids" -Name $prog -Value '' -PropertyType String -Force | Out-Null
         Set-ItemProperty "$cap\FileAssociations" $e $prog
         Set-Default $prog @($e)
@@ -653,7 +660,7 @@ $Install.Notes = {
     $cap = 'HKLM:\SOFTWARE\FRoNotes\Capabilities'
     New-Item -Path "$cap\FileAssociations" -Force | Out-Null
     Set-ItemProperty $cap ApplicationName 'FRo Notes'; Set-ItemProperty $cap ApplicationDescription 'FRo Notes text editor'
-    New-Item -Path 'HKLM:\SOFTWARE\RegisteredApplications' -Force | Out-Null
+    New-Key 'HKLM:\SOFTWARE\RegisteredApplications'
     Set-ItemProperty 'HKLM:\SOFTWARE\RegisteredApplications' 'FRoNotes' 'SOFTWARE\FRoNotes\Capabilities'
     foreach ($e in $TextExts) {
         $up = $e.TrimStart('.').ToUpperInvariant()
@@ -664,7 +671,7 @@ $Install.Notes = {
         New-Item -Path "$cls\$prog\DefaultIcon" -Force | Out-Null
         Set-ItemProperty "$cls\$prog\DefaultIcon" '(default)' '%SystemRoot%\System32\imageres.dll,-102'
         Set-ItemProperty "$cls\$prog\shell\open\command" '(default)' $open
-        New-Item -Path "$cls\$e\OpenWithProgids" -Force | Out-Null
+        New-Key "$cls\$e\OpenWithProgids"
         New-ItemProperty -Path "$cls\$e\OpenWithProgids" -Name $prog -Value '' -PropertyType String -Force | Out-Null
         Set-ItemProperty "$cap\FileAssociations" $e $prog
         Set-Default $prog @($e)
@@ -703,7 +710,7 @@ $Install.Mods = {
     if (-not (Test-Path $exe)) { throw 'FRoMods.exe is missing from the build' }
 
     $reg = 'HKLM:\SOFTWARE\FRo Mods'
-    New-Item -Path "$reg\Settings", "$reg\Engine" -Force | Out-Null
+    New-Key "$reg\Settings", "$reg\Engine"
     # no update check: an official update would put the original program back
     Set-ItemProperty "$reg\Settings" 'DisableUpdateCheck' 1 -Type DWord
 
@@ -723,7 +730,7 @@ $Install.Mods = {
     $un = Join-Path $ModsHome 'Uninstall-FRo.ps1'
     Copy-Item (Join-Path $Here 'Uninstall-FRo.ps1') $un -Force
     $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FRo.Mods'
-    New-Item -Path $key -Force | Out-Null
+    New-Key $key
     Set-ItemProperty $key DisplayName 'FRo Mods'; Set-ItemProperty $key Publisher 'F4RIS'
     Set-ItemProperty $key DisplayIcon "$exe,0"; Set-ItemProperty $key InstallLocation $ModsHome
     if ($ver) { Set-ItemProperty $key DisplayVersion $ver }
@@ -783,7 +790,7 @@ foreach ($app in $Apps) {
     try {
         & $Install[$app]
         if ($Tag) {
-            New-Item -Path 'HKLM:\SOFTWARE\FRo\Apps' -Force | Out-Null
+            New-Key 'HKLM:\SOFTWARE\FRo\Apps'
             Set-ItemProperty 'HKLM:\SOFTWARE\FRo\Apps' $app $Tag
             # FRo Update's check-up: the app's exe as installed, which it compares with the one on disk
             $main = Get-MainExe $app
@@ -804,7 +811,7 @@ try {
     $redirect = Get-CsTool 'FRo-Redirect'
     foreach ($p in 'Narrator.exe', 'Magnify.exe', 'VoiceAccess.exe', 'LiveCaptions.exe') {
         $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$p"
-        New-Item -Path $key -Force | Out-Null
+        New-Key $key
         Set-ItemProperty $key 'Debugger' "`"$redirect`" block"
     }
     Say '  Narrator, Magnifier, Voice access, Live captions: off'

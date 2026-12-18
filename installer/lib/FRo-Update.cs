@@ -4,6 +4,11 @@
 // with the apps: FRo-Update.exe on the FRo releases page, run when you want to update (FRo Strong as
 // well). It never runs by itself, and the apps have no update button of their own.
 //
+// Opened, it does it all by itself: it looks for the newest FRo build, updates every installed FRo app
+// that has a newer one (or that is not as FRo installed it), checks each one, and says so. There is
+// nothing to choose. When all is well it closes by itself after a few seconds; otherwise it stays open
+// with what went wrong.
+//
 // The newest build of an app is the highest-numbered FRo build that has it: a published release
 // (build-N) or a test build (test-N) (earlier, an automatic build, auto-N); the numbers are GitHub's run
 // numbers, so a higher one is always newer. Builds older than FRo Update itself (FirstBuild) are
@@ -107,6 +112,7 @@ namespace FRo
         bool busy;
         string afterUpdate;      // the check-up after an update, shown once by ShowResult
         bool afterUpdateOk;
+        bool updateStarted;      // the update runs once, right after the first check
 
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -137,10 +143,9 @@ namespace FRo
                 Font = new Font("Consolas", 8.5f), Location = new Point(24, 412), Size = new Size(552, 88)
             };
 
+            // (no Update button: FRo Update updates everything it finds by itself)
             update = MakeButton("Update", true);
-            update.Location = new Point(366, 512);
-            update.Enabled = false;
-            update.Click += delegate { StartUpdate(); };
+            update.Visible = false;
             close = MakeButton("Close", false);
             close.Location = new Point(476, 512);
             close.Click += delegate { Close(); };
@@ -188,11 +193,10 @@ namespace FRo
             var a = new AppInfo { Key = key, Name = name };
             int y = 1 + apps.Count * 46;
             var row = new Panel { Location = new Point(1, y), Size = new Size(550, 45), BackColor = Card };
-            a.Box = new CheckBox { Location = new Point(14, 13), Size = new Size(20, 20), BackColor = Card, Enabled = false };
-            a.Box.CheckedChanged += delegate { RefreshButton(); };
-            var n = new Label { Text = name, Location = new Point(40, 6), AutoSize = true, ForeColor = Text1, Font = new Font("Segoe UI Semibold", 10f) };
-            if (string.Equals(key, asked, StringComparison.OrdinalIgnoreCase)) n.ForeColor = Accent;
-            a.State = new Label { Text = "…", Location = new Point(40, 25), Size = new Size(500, 16), ForeColor = Text2, Font = new Font("Segoe UI", 8.5f) };
+            // (the box is not shown: it only marks what is updated, which FRo Update decides)
+            a.Box = new CheckBox { Location = new Point(14, 13), Size = new Size(20, 20), BackColor = Card, Enabled = false, Visible = false };
+            var n = new Label { Text = name, Location = new Point(16, 6), AutoSize = true, ForeColor = Text1, Font = new Font("Segoe UI Semibold", 10f) };
+            a.State = new Label { Text = "…", Location = new Point(16, 25), Size = new Size(520, 16), ForeColor = Text2, Font = new Font("Segoe UI", 8.5f) };
             row.Controls.AddRange(new Control[] { a.Box, n, a.State });
             list.Controls.Add(row);
             apps.Add(a);
@@ -433,12 +437,30 @@ namespace FRo
                 status.Text = afterUpdate;
                 status.ForeColor = afterUpdateOk ? Good : Bad;
                 afterUpdate = null;
+                if (afterUpdateOk) CloseSoon();
             }
             else if (error == null && apps.All(a => !a.Box.Enabled))
             {
                 status.Text = "Everything installed is up to date ✓";
                 status.ForeColor = Good;
+                CloseSoon();
             }
+            else if (error == null && !updateStarted)
+            {
+                // the first check found something: it is updated now, all of it
+                updateStarted = true;
+                status.Text = "Updating " + string.Join(", ", apps.Where(a => a.Box.Checked && a.Box.Enabled).Select(a => a.Name)) + "…";
+                status.ForeColor = Accent;
+                BeginInvoke(new Action(StartUpdate));
+            }
+        }
+
+        // All went well: the window closes by itself a few seconds later
+        void CloseSoon()
+        {
+            var t = new System.Windows.Forms.Timer { Interval = 5000 };
+            t.Tick += delegate { t.Stop(); if (!busy) Close(); };
+            t.Start();
         }
 
         // ------------------------------------------------------------------ updating

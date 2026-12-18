@@ -46,7 +46,8 @@ if ($On) {
     & sc.exe config wuauserv start= disabled | Out-Null
     & sc.exe config UsoSvc start= disabled | Out-Null
     & sc.exe config uhssvc start= disabled 2>$null | Out-Null
-    New-Item -Path "$pol\AU" -Force | Out-Null
+    # (made only when missing: New-Item -Force on a key that exists wipes its other values)
+    if (-not (Test-Path -LiteralPath "$pol\AU")) { New-Item -Path "$pol\AU" -Force | Out-Null }
     Set-ItemProperty $pol DoNotConnectToWindowsUpdateInternetLocations 1 -Type DWord
     Set-ItemProperty $pol SetDisableUXWUAccess 1 -Type DWord
     Set-ItemProperty "$pol\AU" NoAutoUpdate 1 -Type DWord
