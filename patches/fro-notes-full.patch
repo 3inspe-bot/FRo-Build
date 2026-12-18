@@ -171002,6 +171002,66 @@ index ce0fd3c..6b7cef0 100644
  [assembly: AssemblyTrademark("")]
  [assembly: AssemblyCulture("")]
  
+diff --git a/src/Notepads/Services/AnalyticsService.cs b/src/Notepads/Services/AnalyticsService.cs
+index 62d9ba5..e3f7c6e 100644
+--- a/src/Notepads/Services/AnalyticsService.cs
++++ b/src/Notepads/Services/AnalyticsService.cs
+@@ -7,51 +7,17 @@ namespace Notepads.Services
+ {
+     using System;
+     using System.Collections.Generic;
+-    using Microsoft.Services.Store.Engagement;
+ 
++    // FRo: FRo Notes sends nothing anywhere. The original logged events and errors to the Microsoft Store's
++    // analytics (Microsoft.Services.Store.Engagement); here both calls do nothing.
+     public static class AnalyticsService
+     {
+-        private static StoreServicesCustomEventLogger Logger;
+-
+-        static AnalyticsService()
+-        {
+-            try
+-            {
+-                Logger = StoreServicesCustomEventLogger.GetDefault();
+-            }
+-            catch
+-            {
+-                // best effort
+-            }
+-        }
+-
+-
+         public static void TrackEvent(string eventName, IDictionary<string, string> properties = null)
+         {
+-            try
+-            {
+-                // TODO: Simplify this to use a single line, reduce complexity of properties by all the callers
+-                //string eventMessage = properties != null
+-                //    ? $"{eventName} - {Newtonsoft.Json.JsonConvert.SerializeObject(properties)}"
+-                //    : eventName;
+-                Logger?.Log(eventName);
+-            }
+-            catch
+-            {
+-                // best effort
+-            }
+         }
+ 
+         public static void TrackError(Exception exception, IDictionary<string, string> properties = null)
+         {
+-            try
+-            {
+-                Logger?.Log($"Error - {exception.Message} - {exception.StackTrace}");
+-            }
+-            catch
+-            {
+-                // best effort
+-            }
+         }
+     }
+-}
+\ No newline at end of file
++}
 diff --git a/src/Notepads/Services/ThemeSettingsService.cs b/src/Notepads/Services/ThemeSettingsService.cs
 index 7dfb937..7888d8a 100644
 --- a/src/Notepads/Services/ThemeSettingsService.cs
