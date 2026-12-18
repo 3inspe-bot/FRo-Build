@@ -16,6 +16,7 @@
     powershell -ExecutionPolicy Bypass -File FRo-Install.ps1
     ... -Apps Notes,Player     only these apps
     ... -NoMods                every app but FRo Mods
+    ... -NoApps                no FRo app, FRo Mods alone (with -NoMods: only the Windows parts)
     ... -From C:\builds        use FRo-<App>.zip files from a folder instead of downloading
     ... -Tag test-12 -Update   (FRo-Update.ps1) the FRo build being installed; no retry at sign-in
 
@@ -25,6 +26,7 @@ param(
     [ValidateSet('TManager', 'Files', 'Photos', 'Notes', 'Player', 'Mods')]
     [string[]]$Apps,
     [switch]$NoMods,
+    [switch]$NoApps,
     [string]$From,
     [string]$Release = 'https://github.com/3inspe-bot/FRo-Build/releases/latest/download',
     [string]$Tag,
@@ -64,6 +66,9 @@ if (-not $Apps) {
 $Apps = @($Names.Keys | Where-Object { $Apps -contains $_ })   # fixed order
 # -NoMods: FRo Mods left out (the playbook's FRo Mods box unticked, e.g. a Windows with StartAllBack)
 if ($NoMods) { $Apps = @($Apps | Where-Object { $_ -ne 'Mods' }) }
+# -NoApps: the FRo apps left out (the playbook's FRo apps box unticked): FRo Mods alone, unless
+# -NoMods too, and the Windows parts below (Narrator and the rest off) all the same
+if ($NoApps) { $Apps = @($Apps | Where-Object { $_ -eq 'Mods' }) }
 
 # ------------------------------------------------------------------ helpers
 function Say([string]$m, [string]$c = 'Gray') { Write-Host $m -ForegroundColor $c }
@@ -753,12 +758,12 @@ if (-not $Tag -and -not $From) {
 }
 # FRo Update (lib\FRo-Update.cs): C:\FRo\bin\FRo-Update.exe, which the apps' update buttons open, and in
 # Start. FRo-Update.ps1 beside it opens it too (the apps of the first FRo Update builds run that)
-try {
+if ($Apps.Count) { try {
     $upd = Join-Path $Here 'FRo-Update.ps1'
     if (Test-Path $upd) { Copy-Item $upd (Join-Path $Root 'FRo-Update.ps1') -Force }
     $updExe = Get-CsTool 'FRo-Update'
     New-Shortcut (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Update.lnk') $updExe $Bin
-} catch { Say "  [FRo Update] $($_.Exception.Message)" 'Yellow' }
+} catch { Say "  [FRo Update] $($_.Exception.Message)" 'Yellow' } }
 
 Say "FRo Install, by F4RIS: $(($Apps | ForEach-Object { $Names[$_] }) -join ', ')$(if ($Tag) { " (FRo build $Tag)" })" 'White'
 $failed = @()
