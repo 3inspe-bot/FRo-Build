@@ -36,13 +36,17 @@ with the apps, and no app updates itself or has an update button: their original
 would install Argus, rustyfiles, ImageGlass or Windhawk over the FRo app, are off. Download it, run it
 when you want to update (FRo Strong as well), and it never runs by itself.
 
-It shows each installed FRo app, the build it has and the newest one, and installs what is ticked with
-FRo Install of that build (`build-N` or `test-N`). FRo Install keeps the build it installed per app in
-`HKLM\SOFTWARE\FRo\Apps`. New builds are made only when asked (a push here, or Actions > Build FRo
-apps > Run workflow): there is no nightly build.
+Opened, it does it all by itself, with nothing to choose: it finds the newest FRo build (`build-N` or
+`test-N`), updates every installed FRo app that has a newer one with FRo Install of that build, checks
+each one, and closes by itself when all is well (otherwise it stays open with what went wrong). FRo
+Install keeps the build it installed per app in `HKLM\SOFTWARE\FRo\Apps`. New builds are made only
+when asked (a push here, or Actions > Build FRo apps > Run workflow): there is no nightly build. A push
+that changes only `installer/` (or "installer" by hand) does not build the apps again: it takes them from
+the newest build that has all six, with the new FRo Install and FRo Update, in about two minutes.
 
-بالعربي: التحديث صار برنامج خارجي **FRo-Update.exe** تحمله من صفحة الريليس وتشغله وقت ما تبي. يبين برامجك
-ونسختها وآخر نسخة، وتضغط Update. ما فيه زر تحديث داخل البرامج، ولا بيلد ليلي: البيلد الجديد يصير بس لما تطلبه.
+بالعربي: التحديث صار برنامج خارجي **FRo-Update.exe** تحمله من صفحة الريليس وتشغله وقت ما تبي.
+يدور على آخر نسخة ويحدّث كل شي لحاله ويتأكد ويقفل، بدون ما تختار شي. ما فيه زر تحديث داخل البرامج، ولا بيلد ليلي: البيلد الجديد يصير بس لما تطلبه،
+وإذا التعديل في installer بس، ياخذ التطبيقات من آخر بيلد بدقيقتين بدال ما يبنيها من جديد.
 
 ## Updating to the newest code of the originals
 
