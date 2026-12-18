@@ -1,0 +1,22 @@
+FRo Wizard
+==========
+
+FRo Wizard, by F4RIS, is a front end for running FRo playbooks (.apbx).
+
+It runs on the AME Wizard Core by Ameliorated LLC, an open-source project under the
+MIT license:
+
+    https://github.com/Ameliorated-LLC/trusted-uninstaller-cli
+
+The AME Wizard Core (the file TrustedUninstaller.CLI.exe and the files next to it) is
+Ameliorated LLC's work and does all of the actual work on Windows. It is included here
+unchanged, as its own official build, and redistributed under its MIT license. That
+license text is in LICENSE-AME.txt.
+
+FRo Wizard itself — the window you see, which opens a playbook, shows its pages and hands
+your choices to the Core — is the only part made by F4RIS.
+
+7-Zip (7z.exe / 7z.dll), used to open the playbook file, is by Igor Pavlov and is under
+the GNU LGPL: https://www.7-zip.org/
+
+This NOTICE and the credit shown in FRo Wizard's window must be kept.

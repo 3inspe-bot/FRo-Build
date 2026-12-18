@@ -9,14 +9,15 @@
 #
 # It builds only when asked (a push, or by hand): there is no nightly build any more. Every
 # release also has FRo-Update.exe, FRo Update, the program that updates the FRo apps on a PC to
-# the newest FRo build: it is not installed with them, and no app updates itself.
+# the newest FRo build: it is not installed with them, and no app updates itself. And FRo-Wizard.zip,
+# FRo Wizard: the F4RIS window that runs an FRo playbook, on the open-source AME Wizard Core (MIT).
 # (The automatic-build parts below, auto-N, ran on a nightly schedule, which is gone.)
 name: Build FRo apps
 
 on:
   push:
     branches: [main]
-    paths: ['patches/**', 'build/**', 'installer/**', '.github/workflows/**']
+    paths: ['patches/**', 'build/**', 'installer/**', 'wizard/**', '.github/workflows/**']
   workflow_dispatch:
     inputs:
       source:
@@ -69,7 +70,7 @@ jobs:
           elif [ "${{ github.event_name }}" = "push" ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
             echo "$changed"
-            if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '^(installer/|README\.md$)'; then reuse=true; fi
+            if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '^(installer/|wizard/|README\.md$)'; then reuse=true; fi
           fi
           from=""
           if [ "$reuse" = true ]; then
@@ -193,11 +194,69 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # FRo Wizard (wizard/): our window on the open-source AME Wizard Core (Ameliorated LLC, MIT).
+  # We compile FRo-Wizard.exe and ship it next to Ameliorated's own official CLI-Standalone build,
+  # with 7-Zip (for opening the .apbx) and the notices. The Core is redistributed unchanged under MIT.
+  wizard:
+    name: FRo Wizard
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile FRo-Wizard.exe
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          & $csc /nologo /codepage:65001 /target:winexe /optimize+ `
+            /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Xml.dll /r:System.Core.dll `
+            /out:out\FRo-Wizard.exe wizard\FRo-Wizard.cs wizard\WizardForm.cs wizard\PlaybookReader.cs
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path out\FRo-Wizard.exe)) { throw 'FRo-Wizard.exe was not compiled' }
+      - name: Get the AME Wizard Core (official build)
+        run: |
+          $h = @{ 'User-Agent' = 'FRo-Build' }
+          $rel = $null
+          foreach ($tag in '0.8.4','v0.8.4') {
+            try { $rel = Invoke-RestMethod -Headers $h "https://api.github.com/repos/Ameliorated-LLC/trusted-uninstaller-cli/releases/tags/$tag"; break } catch {}
+          }
+          if (-not $rel) { $rel = Invoke-RestMethod -Headers $h "https://api.github.com/repos/Ameliorated-LLC/trusted-uninstaller-cli/releases/latest" }
+          Write-Host "AME Wizard Core release: $($rel.tag_name)"
+          $asset = $rel.assets | Where-Object { $_.name -eq 'CLI-Standalone.zip' } | Select-Object -First 1
+          if (-not $asset) { throw "CLI-Standalone.zip is not in AME release $($rel.tag_name)" }
+          Invoke-WebRequest -Headers $h $asset.browser_download_url -OutFile cli.zip
+          Expand-Archive cli.zip -DestinationPath cli-raw -Force
+          $coreExe = Get-ChildItem cli-raw -Recurse -Filter TrustedUninstaller.CLI.exe | Select-Object -First 1
+          if (-not $coreExe) { throw 'TrustedUninstaller.CLI.exe not found in CLI-Standalone.zip' }
+          "AME_CORE_DIR=$($coreExe.Directory.FullName)" | Out-File -Append $env:GITHUB_ENV
+          "AME_CORE_TAG=$($rel.tag_name)" | Out-File -Append $env:GITHUB_ENV
+      - name: Assemble FRo Wizard
+        run: |
+          $out = 'FRo-Wizard'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item "$env:AME_CORE_DIR\*" $out -Recurse -Force          # the Core, unchanged
+          Copy-Item out\FRo-Wizard.exe $out\
+          Copy-Item wizard\NOTICE.txt, wizard\README.txt, wizard\LICENSE-AME.txt $out\
+          # 7-Zip, so FRo Wizard can open the .apbx (AES-256)
+          $szDir = if (Test-Path 'C:\Program Files\7-Zip\7z.exe') { 'C:\Program Files\7-Zip' } else { Split-Path (Get-Command 7z).Source }
+          Copy-Item (Join-Path $szDir '7z.exe') $out\7z.exe
+          if (Test-Path (Join-Path $szDir '7z.dll')) { Copy-Item (Join-Path $szDir '7z.dll') $out\7z.dll }
+          if (-not (Test-Path $out\TrustedUninstaller.CLI.exe)) { throw 'The Core is missing from the FRo Wizard folder' }
+          Get-ChildItem $out | Select-Object Name, Length | Format-Table -AutoSize
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wizard
+          path: FRo-Wizard
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: Release
-    needs: [check, build, update-tool]
+    needs: [check, build, update-tool, wizard]
     # the nightly build is released with the apps that built (an app that did not stays on its last build)
-    if: ${{ !cancelled() && needs.check.outputs.build == 'true' && needs.update-tool.result == 'success' && (needs.build.result == 'success' || (needs.check.outputs.reuse == 'true' && needs.build.result == 'skipped') || github.event_name == 'schedule') }}
+    if: ${{ !cancelled() && needs.check.outputs.build == 'true' && needs.update-tool.result == 'success' && needs.wizard.result == 'success' && (needs.build.result == 'success' || (needs.check.outputs.reuse == 'true' && needs.build.result == 'skipped') || github.event_name == 'schedule') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -233,6 +292,7 @@ jobs:
           cp -r installer dist-installer
           (cd dist-installer && zip -q -r -X "$GITHUB_WORKSPACE/dist/FRo-Installer.zip" .)
           cp artifacts/update-tool/FRo-Update.exe dist/FRo-Update.exe
+          (cd artifacts/wizard && zip -q -r -X "$GITHUB_WORKSPACE/dist/FRo-Wizard.zip" .)
           (cd dist && sha256sum *.zip FRo-Update.exe > SHA256SUMS.txt)
           ls -la dist
 
