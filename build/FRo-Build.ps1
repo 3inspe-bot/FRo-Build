@@ -37,7 +37,7 @@ New-Item -ItemType Directory -Force -Path $Src, $Dest | Out-Null
 
 $Repos = @{
     TManager = @{ Url = 'https://github.com/Ray-lea/argus.git';         Commit = '57ce2904a3c4d25c0b9e7fb46c1a93e920d83639'; Patch = 'fro-tmanager-full.patch' }
-    Files    = @{ Url = 'https://github.com/gelenmedya/rustyfiles.git';  Commit = '8709937daeb51514c9d49c0d7a969feab76511bc'; Patch = 'fro-files-full.patch' }
+    Files    = @{ Url = 'https://github.com/gelenmedya/rustyfiles.git';  Commit = 'e8ceed2833213abf8aa28d0a6464509a59b98522'; Patch = 'fro-files-full.patch' }
     Photos   = @{ Url = 'https://github.com/d2phap/imageglass.git';      Commit = '3e9fe72504852f5c114c5121a3119be29a7f4316'; Patch = 'fro-photos-full.patch' }
     Notes    = @{ Url = 'https://github.com/0x7c13/notepads.git';        Commit = '6ec270c134b115d6bff38bc3966784e8893a419c'; Patch = 'fro-notes-full.patch' }
     Player   = @{ Url = 'https://github.com/huynhsontung/screenbox.git'; Commit = 'e267e22257c66d83c71124b81f23668b2d382b6d'; Patch = 'fro-player-full.patch' }
