@@ -27,25 +27,22 @@ The FRo apps by F4RIS, built on GitHub from the original source of each app with
   powershell -ExecutionPolicy Bypass -File FRo-Install.ps1 -Apps Notes,Player
   ```
 
-## Updates inside the apps (FRo Update)
+## Updates (FRo Update, a program of its own)
 
-**FRo Update** (`C:\FRo\bin\FRo-Update.exe`, from `installer/lib/FRo-Update.cs`, also in Start) updates
-the FRo apps to the newest FRo build, so that each app stays FRo. It opens from the update button of
-FRo TManager, FRo Files, FRo Photos and FRo Mods (their originals' own updaters, which would install
-Argus, rustyfiles, ImageGlass or Windhawk over the FRo app, are off). It never runs by itself.
+**FRo Update** (`FRo-Update.exe`, on every release of the
+[releases page](https://github.com/3inspe-bot/FRo-Build/releases), from `installer/lib/FRo-Update.cs`)
+updates the FRo apps on a PC to the newest FRo build, so that each app stays FRo. It is not installed
+with the apps, and no app updates itself or has an update button: their originals' own updaters, which
+would install Argus, rustyfiles, ImageGlass or Windhawk over the FRo app, are off. Download it, run it
+when you want to update (FRo Strong as well), and it never runs by itself.
 
-It shows each installed FRo app, the build it has and the newest one, and installs what is ticked
-with FRo Install of that build. The newest build of an app is the newest of the published release
-and the automatic builds:
+It shows each installed FRo app, the build it has and the newest one, and installs what is ticked with
+FRo Install of that build (`build-N` or `test-N`). FRo Install keeps the build it installed per app in
+`HKLM\SOFTWARE\FRo\Apps`. New builds are made only when asked (a push here, or Actions > Build FRo
+apps > Run workflow): there is no nightly build.
 
-- **Automatic builds** (`auto-N`): every night GitHub looks whether an original app (or this
-  repository) has new code, and only then builds the newest code with the FRo changes. An app that
-  does not build (its new code clashes with the FRo changes) stays on its last build; the build's
-  notes say which.
-- FRo Install keeps the build it installed per app in `HKLM\SOFTWARE\FRo\Apps`.
-
-بالعربي: زر التحديث في أي برنامج FRo يفتح **FRo Update**: يبين برامجك ونسختها وآخر نسخة، وتضغط Update.
-كل ليلة GitHub يشيك لو البرامج الأصلية نزلت كود جديد، ويبنيه بتعديلاتك (auto-N). جهازك ما يشيك لحاله أبد.
+بالعربي: التحديث صار برنامج خارجي **FRo-Update.exe** تحمله من صفحة الريليس وتشغله وقت ما تبي. يبين برامجك
+ونسختها وآخر نسخة، وتضغط Update. ما فيه زر تحديث داخل البرامج، ولا بيلد ليلي: البيلد الجديد يصير بس لما تطلبه.
 
 ## Updating to the newest code of the originals
 

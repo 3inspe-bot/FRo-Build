@@ -18,13 +18,16 @@
     ... -NoMods                every app but FRo Mods
     ... -NoApps                no FRo app, FRo Mods alone (with -NoMods: only the Windows parts)
     ... -From C:\builds        use FRo-<App>.zip files from a folder instead of downloading
-    ... -Tag test-12 -Update   (FRo-Update.ps1) the FRo build being installed; no retry at sign-in
-    ... -NoUpdates             (FRo Strong) the apps stay on this build: FRo Update checks and downloads nothing
+    ... -Tag test-12 -Update   (FRo Update) the FRo build being installed; no retry at sign-in
+    ... -NoUpdates             (FRo Strong) kept for the playbooks that pass it: no app updates itself anyway
+
+  FRo Update, the program that updates the FRo apps, is not installed: it is FRo-Update.exe on the
+  FRo releases page, run when you want to update.
 
   Needs internet (about 400 MB) unless -From is given. Log: C:\FRo\logs
 #>
 param(
-    [ValidateSet('TManager', 'Files', 'Photos', 'Notes', 'Player', 'Mods')]
+    # TManager, Files, Photos, Notes, Player, Mods
     [string[]]$Apps,
     [switch]$NoMods,
     [switch]$NoApps,
@@ -59,7 +62,12 @@ $MediaExts = '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.webm', '.m4v', '.mpg', '.
              '.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wma'
 $ArchiveExts = '.zip', '.7z', '.rar', '.tar', '.tgz', '.txz', '.tzst', '.tbz2', '.tbz', '.gz', '.bz2', '.xz', '.zst'
 
-# Which apps: -Apps, else apps.txt written by the playbook, else all
+# Which apps: -Apps, else apps.txt written by the playbook, else all. "-Apps Files,Notes" given to
+# powershell -File arrives as one text "Files,Notes" (FRo Update starts it so): it is split here
+if ($Apps) {
+    $Apps = @($Apps | ForEach-Object { $_ -split '[,;\s]+' } | Where-Object { $_ })
+    foreach ($a in $Apps) { if (-not $Names.Contains($a)) { throw "-Apps: '$a' is not an FRo app (TManager, Files, Photos, Notes, Player, Mods)" } }
+}
 if (-not $Apps) {
     $list = Join-Path $Here 'apps.txt'
     if (Test-Path $list) { $Apps = @(Get-Content $list | ForEach-Object { $_.Trim() } | Where-Object { $Names.Contains($_) } | Select-Object -Unique) }
@@ -293,7 +301,7 @@ function Get-CsTool([string]$Name) {
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
     if (-not (Test-Path $csc)) { throw 'the .NET Framework C# compiler is missing' }
-    # A program that is running (FRo Update, while it updates) cannot be written over, but it can be
+    # A program that is running cannot be written over, but it can be
     # renamed: the old one is set aside and removed at a later run
     Get-ChildItem $Bin -Filter "$Name.exe.old-*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     if (Test-Path $exe) {
@@ -750,7 +758,7 @@ function Get-MainExe([string]$App) {
 
 # --------------------------------------------------------------------- main
 # The FRo build installed (test-12, build-12), kept per app in HKLM\SOFTWARE\FRo\Apps: FRo Update
-# (FRo-Update.ps1, which the apps' update buttons run) compares it with the newest published build
+# (FRo-Update.exe from the releases page) compares it with the newest published build
 if (-not $Tag -and -not $From) {
     if ($Release -match '/releases/download/([^/]+)/?$') { $Tag = $Matches[1] }
     elseif ($Release -match '/releases/latest/download') {
@@ -758,22 +766,14 @@ if (-not $Tag -and -not $From) {
         catch { Say "  [build] $($_.Exception.Message)" 'DarkGray' }
     }
 }
-# FRo Update (lib\FRo-Update.cs): C:\FRo\bin\FRo-Update.exe, which the apps' update buttons open, and in
-# Start. FRo-Update.ps1 beside it opens it too (the apps of the first FRo Update builds run that)
+# FRo Update is a program of its own now (FRo-Update.exe on the releases page): the copy that earlier
+# FRo builds put in C:\FRo, its Start shortcut and the Strong mark (Updates = 0) are taken away.
+# (A copy that is running, the one updating, is left, and goes at a later run.)
 if ($Apps.Count) { try {
-    $upd = Join-Path $Here 'FRo-Update.ps1'
-    if (Test-Path $upd) { Copy-Item $upd (Join-Path $Root 'FRo-Update.ps1') -Force }
-    $updExe = Get-CsTool 'FRo-Update'
-    $updLnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Update.lnk'
-    New-Item -Path 'HKLM:\SOFTWARE\FRo' -Force | Out-Null
-    if ($NoUpdates) {
-        # FRo Strong: every app stays on this build; the apps' update buttons open FRo Update, which only says so
-        Set-ItemProperty 'HKLM:\SOFTWARE\FRo' 'Updates' 0 -Type DWord
-        Remove-Item $updLnk -Force -ErrorAction SilentlyContinue
-    } else {
-        if (-not $Update) { Remove-ItemProperty 'HKLM:\SOFTWARE\FRo' -Name 'Updates' -ErrorAction SilentlyContinue }
-        New-Shortcut $updLnk $updExe $Bin
-    }
+    Remove-Item (Join-Path $Root 'FRo-Update.ps1') -Force -ErrorAction SilentlyContinue
+    Get-ChildItem $Bin -Filter 'FRo-Update.exe*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Update.lnk') -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty 'HKLM:\SOFTWARE\FRo' -Name 'Updates' -ErrorAction SilentlyContinue
 } catch { Say "  [FRo Update] $($_.Exception.Message)" 'Yellow' } }
 
 Say "FRo Install, by F4RIS: $(($Apps | ForEach-Object { $Names[$_] }) -join ', ')$(if ($Tag) { " (FRo build $Tag)" })" 'White'
@@ -827,6 +827,6 @@ if ($Update) {
     Say "  Not installed: $(($failed | ForEach-Object { $Names[$_] }) -join ', '). Tried again at the next sign-in." 'Yellow'
 } else {
     Unregister-ScheduledTask -TaskName 'FRo Install' -Confirm:$false -ErrorAction SilentlyContinue
-    Say '  All FRo apps are installed.' 'Green'
+    if ($Apps.Count) { Say '  All FRo apps are installed.' 'Green' } else { Say '  No FRo app was chosen: only the Windows parts were set.' 'Green' }
 }
 Stop-Transcript | Out-Null

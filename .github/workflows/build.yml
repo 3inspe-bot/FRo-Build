@@ -7,15 +7,13 @@
 # commits of each original; run by hand (Actions > Build FRo apps > Run workflow), it
 # can take the newest code instead, or go straight to users ("release").
 #
-# Every night (schedule) it looks whether an original app, or the FRo changes here, have new code
-# since the last automatic build. Only then it builds the newest code with the FRo changes, as an
-# automatic build (auto-N). FRo Update, opened from an app's update button, offers it: no
-# computer looks for updates by itself. An app that does not build stays on its last build.
+# It builds only when asked (a push, or by hand): there is no nightly build any more. Every
+# release also has FRo-Update.exe, FRo Update, the program that updates the FRo apps on a PC to
+# the newest FRo build: it is not installed with them, and no app updates itself.
+# (The automatic-build parts below, auto-N, ran on a nightly schedule, which is gone.)
 name: Build FRo apps
 
 on:
-  schedule:
-    - cron: '23 21 * * *'   # 00:23 in Riyadh, every night
   push:
     branches: [main]
     paths: ['patches/**', 'build/**', 'installer/**', '.github/workflows/**']
@@ -142,11 +140,35 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # FRo Update (installer/lib/FRo-Update.cs), the program of its own on the releases page
+  update-tool:
+    name: FRo Update
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          & $csc /nologo /codepage:65001 /target:winexe /optimize+ /r:System.Web.Extensions.dll /out:out\FRo-Update.exe installer\lib\FRo-Update.cs
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path out\FRo-Update.exe)) { throw 'FRo-Update.exe was not compiled' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: update-tool
+          path: out/FRo-Update.exe
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: Release
-    needs: [check, build]
+    needs: [check, build, update-tool]
     # the nightly build is released with the apps that built (an app that did not stays on its last build)
-    if: ${{ !cancelled() && needs.check.outputs.build == 'true' && (needs.build.result == 'success' || github.event_name == 'schedule') }}
+    if: ${{ !cancelled() && needs.check.outputs.build == 'true' && needs.update-tool.result == 'success' && (needs.build.result == 'success' || github.event_name == 'schedule') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -167,7 +189,8 @@ jobs:
           done
           cp -r installer dist-installer
           (cd dist-installer && zip -q -r -X "$GITHUB_WORKSPACE/dist/FRo-Installer.zip" .)
-          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          cp artifacts/update-tool/FRo-Update.exe dist/FRo-Update.exe
+          (cd dist && sha256sum *.zip FRo-Update.exe > SHA256SUMS.txt)
           ls -la dist
 
       - name: Publish as an automatic build

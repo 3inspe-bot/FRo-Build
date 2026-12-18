@@ -788,28 +788,20 @@ index 4454ef0..af478a1 100644
      }
  }
 diff --git a/src/windhawk-core/core/src/services/update.rs b/src/windhawk-core/core/src/services/update.rs
-index f083af4..a6feca1 100644
+index f083af4..8426030 100644
 --- a/src/windhawk-core/core/src/services/update.rs
 +++ b/src/windhawk-core/core/src/services/update.rs
-@@ -180,6 +180,22 @@ fn prepare_installer_op(
+@@ -180,6 +180,14 @@ fn prepare_installer_op(
      session: &Arc<SessionInner>,
      mode: InstallerMode,
  ) -> Result<PreparedOp, CoreError> {
-+    // FRo: FRo Mods is updated by FRo Update (C:\FRo\bin\FRo-Update.exe), from the newest FRo
-+    // build: Windhawk's installer would put Windhawk in its place. Its update opens FRo Update.
++    // FRo: FRo Mods is updated by FRo Update, a program of its own from the FRo releases page,
++    // from the newest FRo build: Windhawk's installer would put Windhawk in its place.
 +    // (not in the tests, which check the original's download)
 +    if cfg!(not(test)) && matches!(mode, InstallerMode::Update) {
-+        let processes = session.deps().processes.clone();
-+        return Ok(PreparedOp(Box::new(move |_ctx| {
-+            let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
-+            processes
-+                .spawn_detached(&DetachedRequest {
-+                    program: format!("{drive}\\FRo\\bin\\FRo-Update.exe"),
-+                    raw_args: "--app Mods".to_owned(),
-+                })
-+                .map_err(|e| CoreError::internal(format!("Failed to start FRo Update: {e}")))?;
-+            Ok(json!({ "version": null }))
-+        })));
++        return Err(CoreError::internal(
++            "FRo Mods is updated by FRo Update, from the FRo releases page".to_owned(),
++        ));
 +    }
      let http = session.deps().http.clone();
      let files = session.deps().files.clone();
@@ -3450,6 +3442,21 @@ index 56c7494..75f88ab 100644
          // this one runs makes the broker started afterwards the new binary.
          version: env!("CARGO_PKG_VERSION").to_owned(),
          frame_cap: FRAME_CAP,
+diff --git a/src/windhawk-core/ui/src/commands/app.rs b/src/windhawk-core/ui/src/commands/app.rs
+index d4cb46a..db1db0b 100644
+--- a/src/windhawk-core/ui/src/commands/app.rs
++++ b/src/windhawk-core/ui/src/commands/app.rs
+@@ -250,7 +250,9 @@ struct UpdateAppSettingsRequest {
+ /// `disableUpdateCheck` exactly as the extension's `_getAppUISettings`: no check
+ /// means both flags are false; a status read failure degrades to false.
+ fn update_availability(ctx: &BridgeCtx, settings: &AppSettings) -> (bool, bool) {
+-    if settings.disable_update_check {
++    // FRo: no update of FRo Mods is offered: it is updated by FRo Update, a program of its own
++    // from the FRo releases page (not in the tests, which check the original's gate)
++    if cfg!(not(test)) || settings.disable_update_check {
+         return (false, false);
+     }
+     match ctx
 diff --git a/src/windhawk-core/ui/src/commands/startup.rs b/src/windhawk-core/ui/src/commands/startup.rs
 index b59cbba..34da977 100644
 --- a/src/windhawk-core/ui/src/commands/startup.rs
@@ -13982,7 +13989,7 @@ index cb7db1c..0482923 100644
  
      pGlobalHookSessionStart = reinterpret_cast<GLOBAL_HOOK_SESSION_START>(
 diff --git a/src/windhawk/app/main_window.cpp b/src/windhawk/app/main_window.cpp
-index a2ab5ef..74dcca4 100644
+index a2ab5ef..b2a7cee 100644
 --- a/src/windhawk/app/main_window.cpp
 +++ b/src/windhawk/app/main_window.cpp
 @@ -315,7 +315,7 @@ int CMainWindow::OnCreate(LPCREATESTRUCT lpCreateStruct) {
@@ -14003,24 +14010,14 @@ index a2ab5ef..74dcca4 100644
                                      "service. Send exit signal?\n\nError:\n";
  
                                  msg += e.what();
-@@ -1162,13 +1162,24 @@ void CMainWindow::ResetLastUpdateTime() {
+@@ -1162,13 +1162,14 @@ void CMainWindow::ResetLastUpdateTime() {
  }
  
  void CMainWindow::OpenUpdatePage() {
 -    PCWSTR url =
 -        L"https://windhawk.net/download?version=" VER_FILE_VERSION_WSTR;
-+    // FRo: FRo Mods is updated by FRo Update, from the newest FRo build: Windhawk's download page
-+    // would give Windhawk. FRo Update opens; without it, the FRo releases page.
-+    WCHAR drive[MAX_PATH] = L"C:";
-+    ::GetEnvironmentVariable(L"SystemDrive", drive, ARRAYSIZE(drive));
-+    std::wstring froUpdate = std::wstring(drive) + L"\\FRo\\bin\\FRo-Update.exe";
-+    if (::GetFileAttributes(froUpdate.c_str()) != INVALID_FILE_ATTRIBUTES &&
-+        (int)(UINT_PTR)ShellExecute(m_hWnd, nullptr, froUpdate.c_str(),
-+                                    L"--app Mods", nullptr,
-+                                    SW_SHOWNORMAL) > 32) {
-+        return;
-+    }
-+
++    // FRo: FRo Mods is updated by FRo Update, a program of its own from the FRo releases page,
++    // from the newest FRo build: Windhawk's download page would give Windhawk.
 +    PCWSTR url = L"https://github.com/3inspe-bot/FRo-Build/releases";
  
      if ((int)(UINT_PTR)ShellExecute(m_hWnd, nullptr, url, nullptr, nullptr,
@@ -19035,6 +19032,42 @@ index 9370406..ff8dcbf 100644
  
      // A bare launch means ensure-running-and-foreground; the UI enforces its
      // own single instance and forwards a second launch to the running one. The
+diff --git a/src/windhawk/app/userprofile.cpp b/src/windhawk/app/userprofile.cpp
+index 12876e3..43f5fa2 100644
+--- a/src/windhawk/app/userprofile.cpp
++++ b/src/windhawk/app/userprofile.cpp
+@@ -618,13 +618,11 @@ std::optional<UpdateStatus> UpdateContentWithOnlineData(
+                         prevLatestVersion, prevLatestVersionPreRelease);
+                 }
+ 
+-                if (version_less_than(currentVersion, effectiveLatest)) {
+-                    updateStatus.appUpdateAvailable = true;
+-                    if (effectivePrevLatest.empty() ||
+-                        currentVersion == effectivePrevLatest) {
+-                        updateStatus.newUpdatesFound = true;
+-                    }
+-                }
++                // FRo: no update of FRo Mods is offered (mod updates still are): it is updated by
++                // FRo Update, a program of its own from the FRo releases page
++                (void)currentVersion;
++                (void)effectiveLatest;
++                (void)effectivePrevLatest;
+             }
+         }
+     }
+@@ -751,9 +749,9 @@ std::optional<UpdateStatus> GetUpdateStatus() {
+                     }
+                 }
+ 
+-                if (version_less_than(currentVersion, effectiveLatest)) {
+-                    updateStatus.appUpdateAvailable = true;
+-                }
++                // FRo: no update of FRo Mods is offered (see above)
++                (void)currentVersion;
++                (void)effectiveLatest;
+             }
+         }
+     }
 diff --git a/src/windhawk/engine/_exports.def b/src/windhawk/engine/_exports.def
 index 4fbdfe2..682bd75 100644
 --- a/src/windhawk/engine/_exports.def

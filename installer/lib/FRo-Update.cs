@@ -1,15 +1,16 @@
 // FRo Update, by F4RIS: updates the FRo apps to the newest FRo build
 // (https://github.com/3inspe-bot/FRo-Build/releases): the original apps' newest code with the
-// FRo changes, built on GitHub, so that each app stays FRo. It runs only when it is opened: by
-// an app's update button (FRoUpdate.exe --app TManager), or from Start. It never runs by itself.
+// FRo changes, built on GitHub, so that each app stays FRo. It is a program of its own, not installed
+// with the apps: FRo-Update.exe on the FRo releases page, run when you want to update (FRo Strong as
+// well). It never runs by itself, and the apps have no update button of their own.
 //
 // The newest build of an app is the highest-numbered FRo build that has it: a published release
-// (build-N), a test build (test-N) or an automatic build (auto-N); the numbers are GitHub's run
+// (build-N) or a test build (test-N) (earlier, an automatic build, auto-N); the numbers are GitHub's run
 // numbers, so a higher one is always newer. Builds older than FRo Update itself (FirstBuild) are
 // never offered: their FRo Install cannot record a build, and their apps predate it. FRo Install
 // (FRo-Install.ps1 of that build) installs it, and records the build in HKLM\SOFTWARE\FRo\Apps.
 //
-// Compiled by FRo Install with the .NET Framework's C# compiler (C# 5).
+// Compiled on GitHub, for the releases page, with the .NET Framework's C# compiler (C# 5).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -52,34 +53,12 @@ namespace FRo
 
     static class Program
     {
-        static bool UpdatesOff()
-        {
-            try
-            {
-                using (var k = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64).OpenSubKey(@"SOFTWARE\FRo"))
-                {
-                    object v = k == null ? null : k.GetValue("Updates");
-                    return v is int && (int)v == 0;
-                }
-            }
-            catch (Exception) { return false; }
-        }
-
         [STAThread]
         static void Main(string[] args)
         {
             string app = null;
             for (int i = 0; i + 1 < args.Length; i++)
                 if (string.Equals(args[i], "--app", StringComparison.OrdinalIgnoreCase)) app = args[i + 1];
-
-            // FRo Strong keeps every app on the version it installed (HKLM\SOFTWARE\FRo, Updates = 0): nothing is checked or downloaded
-            if (UpdatesOff())
-            {
-                Application.EnableVisualStyles();
-                MessageBox.Show("Updates are off in FRo Strong: every FRo app stays on the version you installed, and nothing is checked or downloaded.\n\nTo move to a newer FRo build, install a newer FRo playbook.",
-                    "FRo Update", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
 
             // As administrator: the installers write to Program Files and HKLM
             if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
@@ -550,8 +529,10 @@ namespace FRo
                 string script = Path.Combine(dir, "FRo-Install.ps1");
                 if (!File.Exists(script)) throw new Exception("FRo-Install.ps1 is missing from " + tag);
                 Log("Installing " + string.Join(", ", keys) + " from " + tag + "…");
-                Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -Apps " + string.Join(",", keys) +
-                    " -Release " + url + " -Tag " + tag + " -Update", true);
+                // -Command, not -File: with -File, "-Apps Files,Notes" is one text, which the FRo Install of
+                // earlier builds refused, so that none of the apps was updated
+                Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"& '" + script.Replace("'", "''") + "' -Apps " + string.Join(",", keys) +
+                    " -Release '" + url + "' -Tag '" + tag + "' -Update; exit $LASTEXITCODE\"", true);
             }
             finally
             {

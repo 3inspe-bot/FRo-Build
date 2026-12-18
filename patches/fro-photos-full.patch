@@ -5206,10 +5206,10 @@ index 664dc52..c8fe8a2 100644
  
  
 diff --git a/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/AppAPIProvider.cs b/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/AppAPIProvider.cs
-index 651061b..0f59d8f 100644
+index 651061b..b9d8d0d 100644
 --- a/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/AppAPIProvider.cs
 +++ b/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/AppAPIProvider.cs
-@@ -3356,6 +3356,35 @@ public partial class AppAPIProvider
+@@ -3356,6 +3356,12 @@ public partial class AppAPIProvider
      }
  
  
@@ -5219,47 +5219,38 @@ index 651061b..0f59d8f 100644
 +    private static readonly bool FRoUpdates = true;
 +
 +
-+    /// <summary>
-+    /// FRo: opens FRo Update (C:\FRo\bin\FRo-Update.exe) for FRo Photos; without it, the FRo releases page.
-+    /// </summary>
-+    private static void OpenFRoUpdate()
-+    {
-+        try
-+        {
-+            var drive = Environment.GetEnvironmentVariable("SystemDrive") ?? "C:";
-+            var exe = Path.Combine(drive + "\\", "FRo", "bin", "FRo-Update.exe");
-+            if (File.Exists(exe))
-+            {
-+                Process.Start(new ProcessStartInfo(exe, "--app Photos") { UseShellExecute = true });
-+                return;
-+            }
-+            Process.Start(new ProcessStartInfo("https://github.com/3inspe-bot/FRo-Build/releases") { UseShellExecute = true });
-+        }
-+        catch (Exception ex)
-+        {
-+            Debug.WriteLine($"FRo Update could not start: {ex.Message}");
-+        }
-+    }
-+
-+
      /// <summary>
      /// Checks for new update asynchronously with option to shows UI feedback.
      /// </summary>
-@@ -3372,6 +3401,14 @@ public partial class AppAPIProvider
+@@ -3372,6 +3378,14 @@ public partial class AppAPIProvider
      /// </summary>
      public static async Task IG_CheckForUpdateAsync(bool showUI = true)
      {
-+        // FRo: FRo Photos is updated by FRo Update, from the newest FRo build: ImageGlass's updates
-+        // would put ImageGlass in its place. No check runs by itself; asked for, FRo Update opens
++        // FRo: FRo Photos is updated by FRo Update, a program of its own from the FRo releases page,
++        // from the newest FRo build: ImageGlass's updates would put ImageGlass in its place. No check
++        // runs here, and the app offers none (FeatureManager)
 +        if (FRoUpdates)
 +        {
-+            if (showUI) OpenFRoUpdate();
 +            return;
 +        }
 +
          if (showUI) _hasManualUpdateCheck.SetTrue();
  
          // silent mode: skip if disabled or checked recently
+diff --git a/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/FeatureManager.cs b/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/FeatureManager.cs
+index 2934c7a..780799f 100644
+--- a/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/FeatureManager.cs
++++ b/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/FeatureManager.cs
+@@ -52,6 +52,9 @@ internal static class FeatureManager
+     {
+         // admin-only, already Pro-gated at capture
+         var newLocked = Config.LockedFeatures;
++        // FRo: no update check is offered (menu, hotkey, settings): FRo Photos is updated by FRo
++        // Update, a program of its own from the FRo releases page
++        newLocked = System.Linq.Enumerable.Append(newLocked, API.IG_CheckForUpdate.ToString("G")).ToFrozenSet(newLocked.Comparer);
+ 
+         // consumer Pro features stay gated until a license is active
+         var newProGated = Core.IsProEnabled ? FrozenSet<LangId>.Empty : _proFeatureKeys;
 diff --git a/source/ImageGlass.Lib/Common/Types/Const.cs b/source/ImageGlass.Lib/Common/Types/Const.cs
 index c73c07c..fdf6980 100644
 --- a/source/ImageGlass.Lib/Common/Types/Const.cs
@@ -5319,7 +5310,7 @@ index 5b44398..f0e5d46 100644
                      <!--  slogan  -->
                      <TextBlock
 diff --git a/source/ImageGlass.Lib/Windows/AboutWindow.axaml.cs b/source/ImageGlass.Lib/Windows/AboutWindow.axaml.cs
-index 6b6700d..145a0af 100644
+index 6b6700d..b3c8874 100644
 --- a/source/ImageGlass.Lib/Windows/AboutWindow.axaml.cs
 +++ b/source/ImageGlass.Lib/Windows/AboutWindow.axaml.cs
 @@ -97,7 +97,8 @@ public partial class AboutWindow : DialogWindow
@@ -5332,7 +5323,7 @@ index 6b6700d..145a0af 100644
          PART_LblCreditContent.Text = _creditContent;
  
          SetupEditionChip();
-@@ -109,7 +110,10 @@ public partial class AboutWindow : DialogWindow
+@@ -109,10 +110,15 @@ public partial class AboutWindow : DialogWindow
  
          PART_BtnWebsite.Click += (_, _) => OpenUrl("https://imageglass.org");
          PART_BtnGitHub.Click += (_, _) => OpenUrl("https://github.com/d2phap/ImageGlass");
@@ -5344,7 +5335,12 @@ index 6b6700d..145a0af 100644
          PART_BtnPrivacy.Click += (_, _) => OpenUrl("https://imageglass.org/privacy");
          PART_BtnDonate.Click += (_, _) => OpenUrl("https://imageglass.org/donate");
  
-@@ -152,7 +156,7 @@ public partial class AboutWindow : DialogWindow
++        // FRo: no update check here: FRo Photos is updated by FRo Update, a program of its own
++        PART_BtnCheckForUpdate.IsVisible = false;
+         PART_BtnCheckForUpdate.Click += async (_, _) =>
+         {
+             _ = await Core.API.RunApiAsync(API.IG_CheckForUpdate, "true");
+@@ -152,7 +158,7 @@ public partial class AboutWindow : DialogWindow
          PART_LblSlogan.Text = Core.Lang[LangId._Slogan];
          PART_LblCredits.Text = Core.Lang[LangId._Credits];
          PART_BtnWebsite.Text = Core.Lang[LangId._Homepage];
@@ -5379,6 +5375,26 @@ index 7f5e176..265c462 100644
          var folder = string.IsNullOrEmpty(photoPath) ? null : await top.StorageProvider.TryGetFolderFromPathAsync(Path.GetDirectoryName(photoPath)!);
  
          var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+diff --git a/source/ImageGlass.Lib/Windows/Settings/Pages/GeneralSettingsView.axaml b/source/ImageGlass.Lib/Windows/Settings/Pages/GeneralSettingsView.axaml
+index 37bb5c8..e59266d 100644
+--- a/source/ImageGlass.Lib/Windows/Settings/Pages/GeneralSettingsView.axaml
++++ b/source/ImageGlass.Lib/Windows/Settings/Pages/GeneralSettingsView.axaml
+@@ -69,9 +69,12 @@
+         </StackPanel>
+ 
+ 
+-        <!--  App update  -->
+-        <ui:PhTextBlock Classes="group" LangKey="Settings_AppUpdate" />
+-        <StackPanel Margin="{DynamicResource SettingsGroupIndent}">
++        <!--  App update (FRo: not shown: FRo Photos is updated by FRo Update, a program of its own)  -->
++        <ui:PhTextBlock
++            Classes="group"
++            IsVisible="False"
++            LangKey="Settings_AppUpdate" />
++        <StackPanel IsVisible="False" Margin="{DynamicResource SettingsGroupIndent}">
+             <CheckBox x:Name="PART_AutoUpdate">
+                 <ui:PhTextBlock LangKey="Settings_AutoUpdate" TextWrapping="Wrap" />
+             </CheckBox>
 diff --git a/source/ImageGlass.Lib/Windows/Settings/Pages/LanguageSettingsView.axaml.cs b/source/ImageGlass.Lib/Windows/Settings/Pages/LanguageSettingsView.axaml.cs
 index 33896db..2ac3a5a 100644
 --- a/source/ImageGlass.Lib/Windows/Settings/Pages/LanguageSettingsView.axaml.cs

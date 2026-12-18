@@ -21289,30 +21289,19 @@ index 539d1d5b..9692e8e1 100644
          &self,
          window: &mut Window,
 diff --git a/src-gpui/src/frontend/pages/settings/update.rs b/src-gpui/src/frontend/pages/settings/update.rs
-index e8c39f15..37ff9089 100644
+index e8c39f15..0376ac27 100644
 --- a/src-gpui/src/frontend/pages/settings/update.rs
 +++ b/src-gpui/src/frontend/pages/settings/update.rs
-@@ -209,6 +209,19 @@ impl Desktop {
+@@ -209,6 +209,8 @@ impl Desktop {
                  .into_any_element(),
              );
          }
-+        // FRo: the original's updates are off (`updater::FRO_UPDATES`); FRo Update installs the
-+        // newest FRo build of FRo TManager
-+        if crate::updater::FRO_UPDATES && state == Some(UpdatePhase::Disabled) {
-+            controls.push(
-+                self.btn("fro-update", "Update with FRo", Some("UpdateIcon"), Tone::Accent)
-+                    .on_click(cx.listener(|_, _, _, _| {
-+                        if let Err(e) = crate::updater::run_fro_update() {
-+                            log::warn!("FRo Update could not start: {e}");
-+                        }
-+                    }))
-+                    .into_any_element(),
-+            );
-+        }
++        // (FRo: no update button: FRo TManager is updated by FRo Update, a program of its own from
++        // the FRo releases page)
          let progress = (state == Some(UpdatePhase::Downloading)).then(|| {
              div()
                  .mt(px(8.))
-@@ -244,7 +257,8 @@ impl Desktop {
+@@ -244,7 +246,8 @@ impl Desktop {
              ),
              [title, current, detail, label("settings.update.check")],
          ));
@@ -21842,59 +21831,26 @@ index 7fbe5b06..8935387b 100644
  //! in `folder`) with the keys built into this program, the way an installed
  //! copy checks them before installing. The release workflow runs it with the
 diff --git a/src-gpui/src/updater.rs b/src-gpui/src/updater.rs
-index 2184735a..9e716239 100644
+index 2184735a..3634b7db 100644
 --- a/src-gpui/src/updater.rs
 +++ b/src-gpui/src/updater.rs
-@@ -46,6 +46,48 @@ const OFFICIAL_DOWNLOADS: &str = "https://dl.argustask.com";
+@@ -46,6 +46,15 @@ const OFFICIAL_DOWNLOADS: &str = "https://dl.argustask.com";
  /// Public GitHub proxies that served release downloads byte for byte when
  /// they were picked (2026-10). They come and go; users can enter their own.
  pub use argus_app::config::PROXY_PRESETS;
-+/// FRo: FRo TManager is updated by FRo Update (`C:\FRo\FRo-Update.ps1`), from the newest
-+/// published FRo build: the updates of the original come from its releases, and would install
-+/// Argus over FRo TManager. The original's checks stay off; Settings > Updates has FRo's button.
++/// FRo: FRo TManager is updated by FRo Update, a program of its own from the FRo releases page,
++/// from the newest published FRo build: the updates of the original come from its releases, and
++/// would install Argus over FRo TManager. The original's checks stay off.
 +pub const FRO_UPDATES: bool = true;
-+const FRO_UPDATES_TEXT: &str = "FRo TManager is updated by FRo, from the newest FRo build, so that it stays FRo.";
++const FRO_UPDATES_TEXT: &str = "FRo TManager is updated by FRo Update, from the FRo releases page.";
 +/// FRo TManager's own repository (FRo-Build): the only project page it links to.
 +pub const FRO_REPO: &str = "https://github.com/3inspe-bot/FRo-Build";
 +const FRO_RELEASES: &str = "https://github.com/3inspe-bot/FRo-Build/releases";
 +
-+/// FRo: opens FRo Update for FRo TManager (it closes FRo TManager to update it, and opens it
-+/// again); without FRo Update, the FRo releases page.
-+pub fn run_fro_update() -> Result<(), String> {
-+    #[cfg(windows)]
-+    {
-+        use std::os::windows::process::CommandExt;
-+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-+        // FRo Update, the program (C:\FRo\bin\FRo-Update.exe); else its script
-+        let exe = PathBuf::from(format!("{drive}\\FRo\\bin\\FRo-Update.exe"));
-+        if exe.is_file()
-+            && std::process::Command::new(&exe)
-+                .args(["--app", "TManager"])
-+                .spawn()
-+                .is_ok()
-+        {
-+            return Ok(());
-+        }
-+        let script = PathBuf::from(format!("{drive}\\FRo\\FRo-Update.ps1"));
-+        if script.is_file() {
-+            return std::process::Command::new("powershell.exe")
-+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-+                .arg(&script)
-+                .args(["-App", "TManager"])
-+                .creation_flags(CREATE_NEW_CONSOLE)
-+                .spawn()
-+                .map(|_| ())
-+                .map_err(|e| e.to_string());
-+        }
-+    }
-+    crate::shell::open_url(FRO_RELEASES)
-+}
-+
  /// Passed to the app the installer relaunches.
  pub const UPDATED_ARG: &str = "--updated";
  /// Left by an update started while the window was hidden: the relaunched app
-@@ -137,7 +179,7 @@ fn now_ms() -> i64 {
+@@ -137,7 +146,7 @@ fn now_ms() -> i64 {
  const INSTALLER: Artifact = Artifact::Installer(Arch::current());
  
  /// Whether this image is a portable download rather than the installation:
@@ -21903,7 +21859,7 @@ index 2184735a..9e716239 100644
  /// or the Task Manager replacement's), neither of which has the uninstaller
  /// beside it. A portable download stays portable wherever it runs, even beside
  /// another installation's uninstaller.
-@@ -202,7 +244,11 @@ pub fn init_updates(identifier: &str, settings_unread: bool) -> (Updates, bool)
+@@ -202,7 +211,11 @@ pub fn init_updates(identifier: &str, settings_unread: bool) -> (Updates, bool)
          .as_str()
          .unwrap_or_default()
          .is_empty();
@@ -21916,7 +21872,7 @@ index 2184735a..9e716239 100644
      let status = UpdateStatus {
          state: if disabled.is_some() {
              UpdatePhase::Disabled
-@@ -1755,6 +1801,11 @@ pub fn open_release_page(version: &str) -> Result<(), String> {
+@@ -1755,6 +1768,11 @@ pub fn open_release_page(version: &str) -> Result<(), String> {
      {
          return Err(tr!("updater.invalidVersion"));
      }
@@ -21928,7 +21884,7 @@ index 2184735a..9e716239 100644
      crate::shell::open_url(&format!("{REPO}/releases/tag/v{version}"))
  }
  
-@@ -1764,12 +1815,12 @@ mod tests {
+@@ -1764,12 +1782,12 @@ mod tests {
  
      #[test]
      fn copies_of_the_installation_update_through_the_installer() {
@@ -21944,7 +21900,7 @@ index 2184735a..9e716239 100644
              Some(installed),
              None,
              false
-@@ -2676,8 +2727,8 @@ mod tests {
+@@ -2676,8 +2694,8 @@ mod tests {
          let usual = |real: &str| launch_path(Path::new(real), name);
          for (real, expected) in [
              (

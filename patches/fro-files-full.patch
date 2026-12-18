@@ -9180,7 +9180,7 @@ index b5352233..d8f0cd01 100644
                  cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
                  let still_idle = cx.update(|cx| !crate::workspace::any_main_window(cx) && !crate::shell::desktop::window_open(cx));
 diff --git a/crates/rf-app/src/lib.rs b/crates/rf-app/src/lib.rs
-index fa2b4948..eda6cd89 100644
+index fa2b4948..7136a545 100644
 --- a/crates/rf-app/src/lib.rs
 +++ b/crates/rf-app/src/lib.rs
 @@ -76,6 +76,8 @@ mod open_rules_page;
@@ -9349,6 +9349,17 @@ index fa2b4948..eda6cd89 100644
              None if snip_only => snip::run_standalone(cx),
              // started for the quick search only: no main window (it quits when that closes,
              // unless running in the background)
+@@ -1676,9 +1680,7 @@ pub fn main() {
+             let on = cx.global::<settings::Settings>().state_api;
+             state_api::apply(on, cx);
+         }
+-        // updates from GitHub Releases (installed copies only)
+-        installer::set_beta_updates(cx.global::<settings::Settings>().beta_updates);
+-        installer::spawn_checks(cx, |cx| cx.refresh_windows());
++        // (FRo: no update checks of its own: FRo Files is updated by FRo Update, a program of its own from the FRo releases page)
+         // add-on updates: looked for in the background, offered in the status bar (or installed, when the user wants that)
+         if !bar_preview {
+             addons_page::start_checks(cx);
 diff --git a/crates/rf-app/src/logfile.rs b/crates/rf-app/src/logfile.rs
 index ab407747..90981920 100644
 --- a/crates/rf-app/src/logfile.rs
@@ -9853,7 +9864,7 @@ index 5e83bf13..b40f1416 100644
  use crate::settings::Settings;
  use crate::settings_nav::Sub;
 diff --git a/crates/rf-app/src/settings_view.rs b/crates/rf-app/src/settings_view.rs
-index c867f288..1570e4e0 100644
+index c867f288..8c204d3d 100644
 --- a/crates/rf-app/src/settings_view.rs
 +++ b/crates/rf-app/src/settings_view.rs
 @@ -42,10 +42,12 @@ pub enum Page {
@@ -9942,7 +9953,13 @@ index c867f288..1570e4e0 100644
              button("log-open", p, t!("Klasörde göster"), |_, cx| {
                  if let Some(path) = crate::logfile::path() {
                      // (after this window's own update: a window cannot be given a tab while it handles the click, and a second
-@@ -6604,7 +6612,9 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
+@@ -6600,11 +6608,15 @@ fn open_url(url: &'static str) {
+ }
+ 
+ /// Update status and the button that fits it (Settings → About).
++/// (FRo: not shown: FRo Files is updated by FRo Update, a program of its own from the FRo releases page)
++#[allow(dead_code)]
+ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
      use crate::installer::State;
      let state = crate::installer::state();
      let text = match &state {
@@ -9953,16 +9970,16 @@ index c867f288..1570e4e0 100644
          State::Store => t!("Güncellemeleri Microsoft Store getirir.").to_string(),
          State::StoreUpdate => t!("Microsoft Store'da yeni sürüm var.").to_string(),
          State::Idle => t!("Güncellemeler GitHub'dan gelir.").to_string(),
-@@ -6617,7 +6627,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
+@@ -6617,7 +6629,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
          State::Failed(e) => format!("{} {e}", t!("Denetlenemedi:")),
      };
      let control = match state {
 -        State::NotInstalled => button("upd-web", p, t!("Sürümler sayfası"), |_, _| open_url(RELEASES_URL)),
-+        State::NotInstalled => button("upd-fro", p, t!("FRo ile güncelle"), |_, _| run_fro_update()),
++        State::NotInstalled => div().into_any_element(),
          // (the app's own page in the Store, Store ID 9N240DPGLG00: its updates are offered there)
          State::Store => h_flex()
              .gap_2()
-@@ -6749,11 +6759,46 @@ fn download_update_now(cx: &mut App) {
+@@ -6749,12 +6761,14 @@ fn download_update_now(cx: &mut App) {
      .detach();
  }
  
@@ -9975,42 +9992,43 @@ index c867f288..1570e4e0 100644
 +#[allow(dead_code)]
  const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
 -const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
-+const FRO_RELEASES_URL: &str = "https://github.com/3inspe-bot/FRo-Build/releases";
-+
-+/// FRo: FRo Update (`C:\FRo\bin\FRo-Update.exe`) installs the newest FRo build of FRo Files; without it, the FRo releases page.
-+fn run_fro_update() {
-+    std::thread::spawn(|| {
-+        #[cfg(windows)]
-+        {
-+            use std::os::windows::process::CommandExt;
-+            const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-+            let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-+            // FRo Update, the program (C:\FRo\bin\FRo-Update.exe); else its script
-+            let exe = std::path::PathBuf::from(format!("{drive}\\FRo\\bin\\FRo-Update.exe"));
-+            if exe.is_file() && std::process::Command::new(&exe).args(["--app", "Files"]).spawn().is_ok() {
-+                return;
-+            }
-+            let script = std::path::PathBuf::from(format!("{drive}\\FRo\\FRo-Update.ps1"));
-+            if script.is_file() {
-+                match std::process::Command::new("powershell.exe")
-+                    .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-+                    .arg(&script)
-+                    .args(["-App", "Files"])
-+                    .creation_flags(CREATE_NEW_CONSOLE)
-+                    .spawn()
-+                {
-+                    Ok(_) => return,
-+                    Err(e) => log::warn!("FRo Update could not start: {e}"),
-+                }
-+            }
-+        }
-+        let _ = rf_win::shell::open(std::path::Path::new(FRO_RELEASES_URL));
-+    });
-+}
- 
+-
  /// The About page's top: the logo beside the name (the brand wordmark, as on rustyfiles.com and the speed test card), drawn once per
  /// theme at twice its size so it stays sharp up to 200 % scaling.
-@@ -6814,19 +6859,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+ fn about_wordmark(p: &Palette) -> AnyElement {
+@@ -6783,50 +6797,19 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+     let ver = crate::installer::version_full();
+     let version = format!("{} {ver}", t!("Sürüm:"));
+     let pp = *p;
+-    let s = cx.global::<Settings>().clone();
+-    // the Store edition is updated by the Store: the switches for our own updates have nothing to switch there
+-    let own_updates: Vec<AnyElement> = if rf_win::package::is_packaged() {
+-        Vec::new()
+-    } else {
+-        vec![
+-        card(
+-            p,
+-            L::Download,
+-            t!("Güncellemeleri kendiliğinden indir"),
+-            Some(t!("Arka planda denetlenir ve indirilir; bir sonraki açılışta uygulanır.")),
+-            sw("auto-upd", p, s.auto_update, |s, v| s.auto_update = v),
+-        ),
+-        card(
+-            p,
+-            L::Sparkles,
+-            t!("Beta sürümlerini de al"),
+-            Some(if crate::installer::is_beta(env!("CARGO_PKG_VERSION")) && !s.beta_updates {
+-                t!("Bu kopya bir beta sürümüdür: anahtar kapalıyken de sonraki betaları alır, kararlı sürüm çıkınca ona geçer.")
+-            } else {
+-                t!("Yayınlanmadan önce denenen sürümler: yenilikler erken gelir, hatalar da olabilir. Kapalıyken yalnızca kararlı sürümler indirilir.")
+-            }),
+-            sw("beta-upd", p, s.beta_updates, |s, v| s.beta_updates = v),
+-        ),
+-        ]
+-    };
+-    let mut v = vec![
++    let v = vec![
+         about_wordmark(p),
          card(
              p,
              L::FolderOpen,
@@ -10020,7 +10038,7 @@ index c867f288..1570e4e0 100644
 -            button("copy-ver", p, t!("Kopyala"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("rustyfiles {ver}")))),
 +            button("copy-ver", p, t!("Kopyala"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("{} {ver}", crate::i18n::DISPLAY_NAME)))),
          ),
-         update_card(p, &s),
+-        update_card(p, &s),
 -        section(p, "GitHub"),
 -        link_row(p, "gh-star", L::Star, t!("GitHub'da yıldız ver"), Some(t!("rustyfiles işinize yarıyorsa başkalarının da bulmasına yardım eder.")), |_, _| open_url(REPO_URL)),
 -        link_row(p, "coffee", L::Coffee, t!("Geliştiriciye bir kahve ısmarla"), Some(t!("rustyfiles'ı tek başıma geliştiriyorum; her destek, devam etmeme yardım eder.")), |_, _| open_url(crate::installer::DONATE)),
@@ -10029,12 +10047,14 @@ index c867f288..1570e4e0 100644
 -        section(p, t!("Topluluk")),
 -        link_row(p, "site", L::Globe, t!("Web sitesi"), Some("rustyfiles.com"), |_, _| open_url(SITE_URL)),
 -        link_row(p, "discord", L::Users, t!("Discord sunucusu"), Some(t!("Soru sor, fikir paylaş, yeni sürümlerden haberdar ol.")), |_, _| open_url(DISCORD_URL)),
++        // (FRo: no update card or update switches: FRo Files is updated by FRo Update, a program of its own from the FRo
++        // releases page, which installs the newest FRo build)
 +        // FRo Files (F4RIS) has no GitHub page, site or community of its own: rustyfiles' are not offered here; the
 +        // open-source list below credits it.
          div()
              .px_1()
              .text_xs()
-@@ -6859,6 +6898,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+@@ -6859,6 +6842,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
              None,
              move || {
                  [
@@ -10042,6 +10062,15 @@ index c867f288..1570e4e0 100644
                      ("GPUI", "Apache-2.0"),
                      ("gpui-kit", "Apache-2.0"),
                      ("Velopack", "MIT"),
+@@ -6875,8 +6859,6 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+             cx,
+         ),
+     ];
+-    // (after the update card: the wordmark, the version, the update card)
+-    v.splice(3..3, own_updates);
+     v
+ }
+ 
 diff --git a/crates/rf-app/src/shell/desktop/open.rs b/crates/rf-app/src/shell/desktop/open.rs
 index 13ff5431..7cd96214 100644
 --- a/crates/rf-app/src/shell/desktop/open.rs
