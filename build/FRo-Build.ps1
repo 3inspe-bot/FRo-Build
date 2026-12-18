@@ -89,6 +89,23 @@ function Get-Source([string]$Key) {
     return $dir
 }
 
+# The package's version ends in the GitHub run number (1.5.6.0 -> 1.5.6.22): Windows installs a package
+# over one of the same version only when it is the very same file, so without this a newer build of
+# FRo Notes or FRo Player is refused (0x80073CFB) and they are never updated
+function Set-PackageRevision([string]$Manifest) {
+    $n = 0
+    if (-not [int]::TryParse("$env:GITHUB_RUN_NUMBER", [ref]$n) -or $n -le 0) { return }
+    $n = $n % 65536
+    $bytes = [IO.File]::ReadAllBytes($Manifest)
+    $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+    $text = [IO.File]::ReadAllText($Manifest)
+    $rx = [regex]'(?s)(<Identity\b[^>]*?\bVersion=")(\d+)\.(\d+)\.(\d+)\.(\d+)(")'
+    if (-not $rx.IsMatch($text)) { throw "no package version in $Manifest" }
+    $text = $rx.Replace($text, { param($m) $m.Groups[1].Value + $m.Groups[2].Value + '.' + $m.Groups[3].Value + '.' + $m.Groups[4].Value + '.' + $n + $m.Groups[6].Value }, 1)
+    [IO.File]::WriteAllText($Manifest, $text, (New-Object Text.UTF8Encoding($bom)))
+    Write-Host "  package version: $($rx.Match($text).Groups[2..5].Value -join '.')" -ForegroundColor DarkGray
+}
+
 function Get-MSBuild {
     $vw = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     $m = & $vw -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\amd64\MSBuild.exe' | Select-Object -First 1
@@ -209,6 +226,7 @@ switch ($App) {
         # Not tied to the original developer's Microsoft Store entry: with it, the build checks
         # the package against that entry (name, publisher) and refuses F4RIS
         Remove-Item (Join-Path $dir 'src\Notepads\Package.StoreAssociation.xml') -Force -ErrorAction SilentlyContinue
+        Set-PackageRevision (Join-Path $dir 'src\Notepads\Package.appxmanifest')
         $proj = Join-Path $dir 'src\Notepads\Notepads.csproj'
         (Get-Content $proj -Raw) -replace '\s*<None Include="Package.StoreAssociation.xml" />', '' | Set-Content $proj -NoNewline -Encoding UTF8
         # Production is the configuration Notepads releases with; the others rename the app to Notepads-Dev
@@ -229,6 +247,7 @@ switch ($App) {
         $cert = New-SigningCert
         $msb = Get-MSBuild
         Set-GlobalJson $dir
+        Set-PackageRevision (Join-Path $dir 'Screenbox\Package.appxmanifest')
         $pkg = Join-Path $Tmp 'player-pkg'
         Run $msb @((Join-Path $dir 'Screenbox\Screenbox.csproj'), '-restore', "-p:RestoreConfigFile=$(Join-Path $dir 'nuget.config')",
             '-p:ContinuousIntegrationBuild=true', '-p:Configuration=Release', '-p:Platform=x64', '-p:UapAppxPackageBuildMode=SideloadOnly',

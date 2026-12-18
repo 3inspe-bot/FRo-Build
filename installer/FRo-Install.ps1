@@ -38,6 +38,23 @@ param(
     [switch]$NoUpdates
 )
 
+# 64-bit Windows: FRo Install runs in the 64-bit PowerShell. The 32-bit one, "Windows PowerShell (x86)",
+# sees C:\Program Files (x86) as Program Files and another part of the registry, so the apps went to
+# the wrong place and some did not install: it starts this again in the 64-bit one, and waits
+if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+    $ps64 = Join-Path $env:WINDIR 'SysNative\WindowsPowerShell\v1.0\powershell.exe'
+    $again = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath)
+    foreach ($k in $PSBoundParameters.Keys) {
+        $v = $PSBoundParameters[$k]
+        if ($v -is [System.Management.Automation.SwitchParameter]) { if ($v.IsPresent) { $again += "-$k" } }
+        elseif ($v -is [array]) { $again += "-$k"; $again += ($v -join ',') }
+        else { $again += "-$k"; $again += "$v" }
+    }
+    Write-Host 'FRo Install: starting again in the 64-bit PowerShell...' -ForegroundColor DarkGray
+    & $ps64 @again
+    exit $LASTEXITCODE
+}
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -82,6 +99,29 @@ if ($NoApps) { $Apps = @($Apps | Where-Object { $_ -eq 'Mods' }) }
 
 # ------------------------------------------------------------------ helpers
 function Say([string]$m, [string]$c = 'Gray') { Write-Host $m -ForegroundColor $c }
+
+# A folder made the same as the build (robocopy /MIR). A file that is in use cannot be written over,
+# like FRo Mods' engine, which stays loaded in Explorer and other programs after FRo Mods stops; but it
+# can be renamed: such a file is set aside as <name>.fro-old-<n>, the new one goes in its place, and
+# what was set aside is deleted at a later install (or after a restart, when nothing holds it).
+function Copy-Mirror([string]$From, [string]$To) {
+    New-Item -ItemType Directory -Force -Path $To | Out-Null
+    Get-ChildItem $To -Recurse -Force -Filter '*.fro-old-*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    & robocopy.exe $From $To /MIR /XF '*.fro-old-*' /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -lt 8) { return }
+    $set = 0
+    $base = (Get-Item -LiteralPath $From).FullName.TrimEnd('\')
+    foreach ($f in Get-ChildItem -LiteralPath $base -Recurse -File -Force) {
+        $dest = Join-Path $To $f.FullName.Substring($base.Length + 1)
+        if (-not (Test-Path -LiteralPath $dest)) { continue }
+        try { $h = [IO.File]::Open($dest, 'Open', 'ReadWrite', 'None'); $h.Close(); continue } catch { }
+        try { Rename-Item -LiteralPath $dest -NewName ((Split-Path $dest -Leaf) + '.fro-old-' + [DateTime]::Now.Ticks) -Force -ErrorAction Stop; $set++ }
+        catch { Say "      [in use] ${dest}: $($_.Exception.Message)" 'Yellow' }
+    }
+    & robocopy.exe $From $To /MIR /XF '*.fro-old-*' /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "copy failed ($LASTEXITCODE)" }
+    if ($set) { Say "      $set file(s) in use were set aside; they go at a later install or restart" 'DarkGray' }
+}
 
 # A registry key, made only when it is missing. (New-Item -Force on a key that exists deletes it with
 # all its values and makes it again: it wiped the build records of the other FRo apps, the playbook's
@@ -572,9 +612,7 @@ $Install.Photos = {
     $pub = Get-Build 'Photos'
     $dest = $PhotosHome
     Get-Process FRoPhotos -ErrorAction SilentlyContinue | Stop-Process -Force
-    New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    & robocopy.exe $pub $dest /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "copy failed ($LASTEXITCODE)" }
+    Copy-Mirror $pub $dest
     $exe = Join-Path $dest 'FRoPhotos.exe'
     if (-not (Test-Path $exe)) { throw 'FRoPhotos.exe is missing from the build' }
     New-Shortcut (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Photos.lnk') $exe $dest
@@ -705,8 +743,7 @@ $Install.Mods = {
     Start-Sleep -Seconds 2
     Get-Process FRoMods, FRoMods-UI -ErrorAction SilentlyContinue | Stop-Process -Force
     New-Item -ItemType Directory -Force -Path $ModsHome, $ModsData | Out-Null
-    & robocopy.exe $L $ModsHome /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "copy failed ($LASTEXITCODE)" }
+    Copy-Mirror $L $ModsHome
     if (-not (Test-Path $exe)) { throw 'FRoMods.exe is missing from the build' }
 
     $reg = 'HKLM:\SOFTWARE\FRo Mods'
