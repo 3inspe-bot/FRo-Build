@@ -29,15 +29,23 @@ The FRo apps by F4RIS, built on GitHub from the original source of each app with
 
 ## Updates inside the apps (FRo Update)
 
-The update buttons of FRo TManager (Settings › Updates › **Update with FRo**) and FRo Files
-(Settings › About › **Update with FRo**) run `C:\FRo\FRo-Update.ps1`: it installs the newest
-**published** FRo build of that app (`releases/latest`), so the app stays FRo. The originals'
-own updaters are off: they would install Argus or rustyfiles over the FRo app. FRo Install keeps
-the build it installed per app in `HKLM\SOFTWARE\FRo\Apps`, and FRo Update compares it with
-the newest one. A new FRo build exists only once it is built and published (below).
+**FRo Update** (`C:\FRo\bin\FRo-Update.exe`, from `installer/lib/FRo-Update.cs`, also in Start) updates
+the FRo apps to the newest FRo build, so that each app stays FRo. It opens from the update button of
+FRo TManager, FRo Files, FRo Photos and FRo Mods (their originals' own updaters, which would install
+Argus, rustyfiles, ImageGlass or Windhawk over the FRo app, are off). It never runs by itself.
 
-بالعربي: زر **Update with FRo** في FRo TManager و FRo Files يثبت آخر نسخة FRo منشورة من هنا
-(فيها تعديلاتك)، مو نسخة Argus أو rustyfiles الأصلية. النسخة الجديدة تطلع لما تسوي Build ثم Publish.
+It shows each installed FRo app, the build it has and the newest one, and installs what is ticked
+with FRo Install of that build. The newest build of an app is the newest of the published release
+and the automatic builds:
+
+- **Automatic builds** (`auto-N`): every night GitHub looks whether an original app (or this
+  repository) has new code, and only then builds the newest code with the FRo changes. An app that
+  does not build (its new code clashes with the FRo changes) stays on its last build; the build's
+  notes say which.
+- FRo Install keeps the build it installed per app in `HKLM\SOFTWARE\FRo\Apps`.
+
+بالعربي: زر التحديث في أي برنامج FRo يفتح **FRo Update**: يبين برامجك ونسختها وآخر نسخة، وتضغط Update.
+كل ليلة GitHub يشيك لو البرامج الأصلية نزلت كود جديد، ويبنيه بتعديلاتك (auto-N). جهازك ما يشيك لحاله أبد.
 
 ## Updating to the newest code of the originals
 

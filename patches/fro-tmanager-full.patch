@@ -23354,10 +23354,10 @@ index 521314bf..bc460f8d 100644
  //! in `folder`) with the keys built into this program, the way an installed
  //! copy checks them before installing. The release workflow runs it with the
 diff --git a/src-gpui/src/updater.rs b/src-gpui/src/updater.rs
-index 71616b09..7d9e409b 100644
+index 71616b09..45e3990b 100644
 --- a/src-gpui/src/updater.rs
 +++ b/src-gpui/src/updater.rs
-@@ -41,6 +41,36 @@ const OFFICIAL_DOWNLOADS: &str = "https://dl.argustask.com";
+@@ -41,6 +41,46 @@ const OFFICIAL_DOWNLOADS: &str = "https://dl.argustask.com";
  /// Public GitHub proxies that served release downloads byte for byte when
  /// they were picked (2026-10). They come and go; users can enter their own.
  pub use argus_app::config::PROXY_PRESETS;
@@ -23368,14 +23368,24 @@ index 71616b09..7d9e409b 100644
 +const FRO_UPDATES_TEXT: &str = "FRo TManager is updated by FRo, from the newest FRo build, so that it stays FRo.";
 +const FRO_RELEASES: &str = "https://github.com/3inspe-bot/FRo-Build/releases";
 +
-+/// FRo: runs FRo Update for FRo TManager in a window of its own (it closes FRo TManager to update
-+/// it, and opens it again); without FRo Update, the FRo releases page.
++/// FRo: opens FRo Update for FRo TManager (it closes FRo TManager to update it, and opens it
++/// again); without FRo Update, the FRo releases page.
 +pub fn run_fro_update() -> Result<(), String> {
 +    #[cfg(windows)]
 +    {
 +        use std::os::windows::process::CommandExt;
 +        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 +        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
++        // FRo Update, the program (C:\FRo\bin\FRo-Update.exe); else its script
++        let exe = PathBuf::from(format!("{drive}\\FRo\\bin\\FRo-Update.exe"));
++        if exe.is_file()
++            && std::process::Command::new(&exe)
++                .args(["--app", "TManager"])
++                .spawn()
++                .is_ok()
++        {
++            return Ok(());
++        }
 +        let script = PathBuf::from(format!("{drive}\\FRo\\FRo-Update.ps1"));
 +        if script.is_file() {
 +            return std::process::Command::new("powershell.exe")
@@ -23394,7 +23404,7 @@ index 71616b09..7d9e409b 100644
  /// Passed to the app the installer relaunches.
  pub const UPDATED_ARG: &str = "--updated";
  /// Left by an update started while the window was hidden: the relaunched app
-@@ -105,7 +135,7 @@ fn now_ms() -> i64 {
+@@ -105,7 +145,7 @@ fn now_ms() -> i64 {
  const INSTALLER: Artifact = Artifact::Installer(Arch::current());
  
  /// Whether this image is a portable download rather than the installation:
@@ -23403,7 +23413,7 @@ index 71616b09..7d9e409b 100644
  /// or the Task Manager replacement's), neither of which has the uninstaller
  /// beside it. A portable download stays portable wherever it runs, even beside
  /// another installation's uninstaller.
-@@ -170,7 +200,11 @@ pub fn init_updates(identifier: &str, settings_unread: bool) -> (Updates, bool)
+@@ -170,7 +210,11 @@ pub fn init_updates(identifier: &str, settings_unread: bool) -> (Updates, bool)
          .as_str()
          .unwrap_or_default()
          .is_empty();
@@ -23416,7 +23426,7 @@ index 71616b09..7d9e409b 100644
      let status = UpdateStatus {
          state: if disabled.is_some() {
              UpdatePhase::Disabled
-@@ -1465,6 +1499,11 @@ pub fn open_release_page(version: &str) -> Result<(), String> {
+@@ -1465,6 +1509,11 @@ pub fn open_release_page(version: &str) -> Result<(), String> {
      {
          return Err(tr!("updater.invalidVersion"));
      }
@@ -23428,7 +23438,7 @@ index 71616b09..7d9e409b 100644
      crate::shell::open_url(&format!("{REPO}/releases/tag/v{version}"))
  }
  
-@@ -1474,12 +1513,12 @@ mod tests {
+@@ -1474,12 +1523,12 @@ mod tests {
  
      #[test]
      fn copies_of_the_installation_update_through_the_installer() {
@@ -23444,7 +23454,7 @@ index 71616b09..7d9e409b 100644
              Some(installed),
              None,
              false
-@@ -2277,8 +2316,8 @@ mod tests {
+@@ -2277,8 +2326,8 @@ mod tests {
          let usual = |real: &str| launch_path(Path::new(real), name);
          for (real, expected) in [
              (

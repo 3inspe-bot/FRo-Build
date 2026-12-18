@@ -286,7 +286,15 @@ function Get-CsTool([string]$Name) {
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
     if (-not (Test-Path $csc)) { throw 'the .NET Framework C# compiler is missing' }
-    Run $csc @('/nologo', '/target:winexe', '/optimize+', "/out:$exe", $src)
+    # A program that is running (FRo Update, while it updates) cannot be written over, but it can be
+    # renamed: the old one is set aside and removed at a later run
+    Get-ChildItem $Bin -Filter "$Name.exe.old-*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    if (Test-Path $exe) {
+        try { Remove-Item $exe -Force -ErrorAction Stop }
+        catch { Move-Item $exe ("$exe.old-" + [DateTime]::Now.Ticks) -Force }
+    }
+    Run $csc @('/nologo', '/target:winexe', '/optimize+', '/r:System.Web.Extensions.dll', "/out:$exe", $src)
+    if (-not (Test-Path $exe)) { throw "$Name.exe was not compiled" }
     return $exe
 }
 
@@ -728,10 +736,13 @@ if (-not $Tag -and -not $From) {
         catch { Say "  [build] $($_.Exception.Message)" 'DarkGray' }
     }
 }
-# FRo Update beside the other FRo tools, where the apps look for it
+# FRo Update (lib\FRo-Update.cs): C:\FRo\bin\FRo-Update.exe, which the apps' update buttons open, and in
+# Start. FRo-Update.ps1 beside it opens it too (the apps of the first FRo Update builds run that)
 try {
     $upd = Join-Path $Here 'FRo-Update.ps1'
     if (Test-Path $upd) { Copy-Item $upd (Join-Path $Root 'FRo-Update.ps1') -Force }
+    $updExe = Get-CsTool 'FRo-Update'
+    New-Shortcut (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Update.lnk') $updExe $Bin
 } catch { Say "  [FRo Update] $($_.Exception.Message)" 'Yellow' }
 
 Say "FRo Install, by F4RIS: $(($Apps | ForEach-Object { $Names[$_] }) -join ', ')$(if ($Tag) { " (FRo build $Tag)" })" 'White'

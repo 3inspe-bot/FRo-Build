@@ -6,9 +6,16 @@
 # until it is published with "Publish FRo test build". A push builds the tested
 # commits of each original; run by hand (Actions > Build FRo apps > Run workflow), it
 # can take the newest code instead, or go straight to users ("release").
+#
+# Every night (schedule) it looks whether an original app, or the FRo changes here, have new code
+# since the last automatic build. Only then it builds the newest code with the FRo changes, as an
+# automatic build (auto-N). FRo Update, opened from an app's update button, offers it: no
+# computer looks for updates by itself. An app that does not build stays on its last build.
 name: Build FRo apps
 
 on:
+  schedule:
+    - cron: '23 21 * * *'   # 00:23 in Riyadh, every night
   push:
     branches: [main]
     paths: ['patches/**', 'build/**', 'installer/**', '.github/workflows/**']
@@ -27,16 +34,54 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ startsWith(inputs.source, 'latest') && 'latest' || 'pinned' }}
-  cancel-in-progress: true
+  group: build-${{ (github.event_name == 'schedule' || startsWith(inputs.source, 'latest')) && 'latest' || 'pinned' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
-  FRO_LATEST: ${{ startsWith(inputs.source, 'latest') && '1' || '' }}
-  FRO_TEST: ${{ !startsWith(inputs.source, 'release') && '1' || '' }}
+  FRO_AUTO: ${{ github.event_name == 'schedule' && '1' || '' }}
+  FRO_LATEST: ${{ (github.event_name == 'schedule' || startsWith(inputs.source, 'latest')) && '1' || '' }}
+  FRO_TEST: ${{ github.event_name != 'schedule' && !startsWith(inputs.source, 'release') && '1' || '' }}
 
 jobs:
+  # The nightly run builds only when something is new: the newest commit of each original app and
+  # of this repository, against those of the last automatic build (its upstream.txt)
+  check:
+    name: Anything new
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          {
+            echo "fro-build $GITHUB_SHA"
+            for url in $(grep -oE "Url = 'https://github.com/[^']+'" build/FRo-Build.ps1 | cut -d"'" -f2); do
+              echo "$url $(git ls-remote "$url" HEAD | cut -f1)"
+            done
+          } > upstream.txt
+          cat upstream.txt
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(.tag_name | startswith("auto-"))][0].tag_name // empty')
+          if [ -n "$last" ] && curl -sfL "https://github.com/$GITHUB_REPOSITORY/releases/download/$last/upstream.txt" -o last.txt && cmp -s upstream.txt last.txt; then
+            echo "Nothing new since $last" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.build == 'true' && github.event_name == 'schedule'
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream
+          path: upstream.txt
+          retention-days: 7
+
   build:
     name: ${{ matrix.app }}
+    needs: check
+    if: needs.check.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -99,7 +144,9 @@ jobs:
 
   release:
     name: Release
-    needs: build
+    needs: [check, build]
+    # the nightly build is released with the apps that built (an app that did not stays on its last build)
+    if: ${{ !cancelled() && needs.check.outputs.build == 'true' && (needs.build.result == 'success' || github.event_name == 'schedule') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -114,6 +161,7 @@ jobs:
         run: |
           mkdir -p dist
           for d in artifacts/FRo-*; do
+            [ -d "$d" ] || continue
             name=$(basename "$d")
             (cd "$d" && zip -q -r -X "$GITHUB_WORKSPACE/dist/$name.zip" .)
           done
@@ -121,6 +169,25 @@ jobs:
           (cd dist-installer && zip -q -r -X "$GITHUB_WORKSPACE/dist/FRo-Installer.zip" .)
           (cd dist && sha256sum *.zip > SHA256SUMS.txt)
           ls -la dist
+
+      - name: Publish as an automatic build
+        if: env.FRO_AUTO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apps=$(ls dist | grep -E '^FRo-(TManager|Files|Photos|Notes|Player|Mods)\.zip$' || true)
+          if [ -z "$apps" ]; then echo "No app built"; exit 1; fi
+          tag="auto-${GITHUB_RUN_NUMBER}"
+          cp artifacts/upstream/upstream.txt dist/upstream.txt
+          {
+            echo "Automatic build: the newest code of each original app with the FRo changes (commit ${GITHUB_SHA}). FRo Update offers it."
+            echo
+            echo "Apps in it: $(echo $apps | sed 's/FRo-//g; s/\.zip//g')"
+            echo
+            cat artifacts/report-*/*.md 2>/dev/null || true
+          } > notes.md
+          gh release create "$tag" dist/* --prerelease --latest=false \
+            --title "FRo apps, automatic build ${GITHUB_RUN_NUMBER}" --notes-file notes.md
 
       - name: Publish as a test build
         if: env.FRO_TEST
@@ -138,7 +205,7 @@ jobs:
             --title "FRo apps, test build ${GITHUB_RUN_NUMBER}" --notes-file notes.md
 
       - name: Publish
-        if: ${{ !env.FRO_TEST }}
+        if: ${{ !env.FRO_TEST && !env.FRO_AUTO }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

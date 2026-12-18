@@ -5205,6 +5205,61 @@ index 664dc52..c8fe8a2 100644
      }
  
  
+diff --git a/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/AppAPIProvider.cs b/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/AppAPIProvider.cs
+index 651061b..0f59d8f 100644
+--- a/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/AppAPIProvider.cs
++++ b/source/ImageGlass.Lib/Common/ServiceProviders/AppAPIs/AppAPIProvider.cs
+@@ -3356,6 +3356,35 @@ public partial class AppAPIProvider
+     }
+ 
+ 
++    /// <summary>
++    /// FRo: ImageGlass's own update checks are off (see <see cref="IG_CheckForUpdateAsync(bool)"/>).
++    /// </summary>
++    private static readonly bool FRoUpdates = true;
++
++
++    /// <summary>
++    /// FRo: opens FRo Update (C:\FRo\bin\FRo-Update.exe) for FRo Photos; without it, the FRo releases page.
++    /// </summary>
++    private static void OpenFRoUpdate()
++    {
++        try
++        {
++            var drive = Environment.GetEnvironmentVariable("SystemDrive") ?? "C:";
++            var exe = Path.Combine(drive + "\\", "FRo", "bin", "FRo-Update.exe");
++            if (File.Exists(exe))
++            {
++                Process.Start(new ProcessStartInfo(exe, "--app Photos") { UseShellExecute = true });
++                return;
++            }
++            Process.Start(new ProcessStartInfo("https://github.com/3inspe-bot/FRo-Build/releases") { UseShellExecute = true });
++        }
++        catch (Exception ex)
++        {
++            Debug.WriteLine($"FRo Update could not start: {ex.Message}");
++        }
++    }
++
++
+     /// <summary>
+     /// Checks for new update asynchronously with option to shows UI feedback.
+     /// </summary>
+@@ -3372,6 +3401,14 @@ public partial class AppAPIProvider
+     /// </summary>
+     public static async Task IG_CheckForUpdateAsync(bool showUI = true)
+     {
++        // FRo: FRo Photos is updated by FRo Update, from the newest FRo build: ImageGlass's updates
++        // would put ImageGlass in its place. No check runs by itself; asked for, FRo Update opens
++        if (FRoUpdates)
++        {
++            if (showUI) OpenFRoUpdate();
++            return;
++        }
++
+         if (showUI) _hasManualUpdateCheck.SetTrue();
+ 
+         // silent mode: skip if disabled or checked recently
 diff --git a/source/ImageGlass.Lib/Common/Types/Const.cs b/source/ImageGlass.Lib/Common/Types/Const.cs
 index c73c07c..fdf6980 100644
 --- a/source/ImageGlass.Lib/Common/Types/Const.cs

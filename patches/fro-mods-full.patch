@@ -787,6 +787,33 @@ index 4454ef0..af478a1 100644
          );
      }
  }
+diff --git a/src/windhawk-core/core/src/services/update.rs b/src/windhawk-core/core/src/services/update.rs
+index f083af4..a6feca1 100644
+--- a/src/windhawk-core/core/src/services/update.rs
++++ b/src/windhawk-core/core/src/services/update.rs
+@@ -180,6 +180,22 @@ fn prepare_installer_op(
+     session: &Arc<SessionInner>,
+     mode: InstallerMode,
+ ) -> Result<PreparedOp, CoreError> {
++    // FRo: FRo Mods is updated by FRo Update (C:\FRo\bin\FRo-Update.exe), from the newest FRo
++    // build: Windhawk's installer would put Windhawk in its place. Its update opens FRo Update.
++    // (not in the tests, which check the original's download)
++    if cfg!(not(test)) && matches!(mode, InstallerMode::Update) {
++        let processes = session.deps().processes.clone();
++        return Ok(PreparedOp(Box::new(move |_ctx| {
++            let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
++            processes
++                .spawn_detached(&DetachedRequest {
++                    program: format!("{drive}\\FRo\\bin\\FRo-Update.exe"),
++                    raw_args: "--app Mods".to_owned(),
++                })
++                .map_err(|e| CoreError::internal(format!("Failed to start FRo Update: {e}")))?;
++            Ok(json!({ "version": null }))
++        })));
++    }
+     let http = session.deps().http.clone();
+     let files = session.deps().files.clone();
+     let processes = session.deps().processes.clone();
 diff --git a/src/windhawk-core/core/src/services/user_data.rs b/src/windhawk-core/core/src/services/user_data.rs
 index a4f1ed5..ff17548 100644
 --- a/src/windhawk-core/core/src/services/user_data.rs
@@ -13955,7 +13982,7 @@ index cb7db1c..0482923 100644
  
      pGlobalHookSessionStart = reinterpret_cast<GLOBAL_HOOK_SESSION_START>(
 diff --git a/src/windhawk/app/main_window.cpp b/src/windhawk/app/main_window.cpp
-index a2ab5ef..c17be44 100644
+index a2ab5ef..74dcca4 100644
 --- a/src/windhawk/app/main_window.cpp
 +++ b/src/windhawk/app/main_window.cpp
 @@ -315,7 +315,7 @@ int CMainWindow::OnCreate(LPCREATESTRUCT lpCreateStruct) {
@@ -13976,7 +14003,26 @@ index a2ab5ef..c17be44 100644
                                      "service. Send exit signal?\n\nError:\n";
  
                                  msg += e.what();
-@@ -1168,7 +1168,7 @@ void CMainWindow::OpenUpdatePage() {
+@@ -1162,13 +1162,24 @@ void CMainWindow::ResetLastUpdateTime() {
+ }
+ 
+ void CMainWindow::OpenUpdatePage() {
+-    PCWSTR url =
+-        L"https://windhawk.net/download?version=" VER_FILE_VERSION_WSTR;
++    // FRo: FRo Mods is updated by FRo Update, from the newest FRo build: Windhawk's download page
++    // would give Windhawk. FRo Update opens; without it, the FRo releases page.
++    WCHAR drive[MAX_PATH] = L"C:";
++    ::GetEnvironmentVariable(L"SystemDrive", drive, ARRAYSIZE(drive));
++    std::wstring froUpdate = std::wstring(drive) + L"\\FRo\\bin\\FRo-Update.exe";
++    if (::GetFileAttributes(froUpdate.c_str()) != INVALID_FILE_ATTRIBUTES &&
++        (int)(UINT_PTR)ShellExecute(m_hWnd, nullptr, froUpdate.c_str(),
++                                    L"--app Mods", nullptr,
++                                    SW_SHOWNORMAL) > 32) {
++        return;
++    }
++
++    PCWSTR url = L"https://github.com/3inspe-bot/FRo-Build/releases";
+ 
      if ((int)(UINT_PTR)ShellExecute(m_hWnd, nullptr, url, nullptr, nullptr,
                                      SW_SHOWNORMAL) <= 32) {
          MessageBox(

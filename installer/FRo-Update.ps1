@@ -17,6 +17,14 @@ param(
     [switch]$Force
 )
 
+# FRo Update is a program now (C:\FRo\bin\FRo-Update.exe, from lib\FRo-Update.cs): it is opened when it is
+# there. This script stays for the apps of the first FRo Update builds, which run it, and as the fallback
+$exe = Join-Path $env:SystemDrive 'FRo\bin\FRo-Update.exe'
+if (-not $Force -and (Test-Path $exe)) {
+    Start-Process $exe -ArgumentList '--app', $App
+    exit 0
+}
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12

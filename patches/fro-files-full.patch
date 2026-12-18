@@ -9704,7 +9704,7 @@ index ab57c236..0e76e98e 100644
          Sub::Admin => "admin",
          Sub::Developer => "developer",
 diff --git a/crates/rf-app/src/settings_view.rs b/crates/rf-app/src/settings_view.rs
-index 722091ad..2abc6618 100644
+index 722091ad..9889d904 100644
 --- a/crates/rf-app/src/settings_view.rs
 +++ b/crates/rf-app/src/settings_view.rs
 @@ -41,10 +41,12 @@ pub enum Page {
@@ -9804,7 +9804,7 @@ index 722091ad..2abc6618 100644
          // (the app's own page in the Store, Store ID 9N240DPGLG00: its updates are offered there)
          State::Store => h_flex()
              .gap_2()
-@@ -6303,11 +6313,42 @@ fn download_update_now(cx: &mut App) {
+@@ -6303,11 +6313,46 @@ fn download_update_now(cx: &mut App) {
      .detach();
  }
  
@@ -9819,8 +9819,7 @@ index 722091ad..2abc6618 100644
 -const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 +const FRO_RELEASES_URL: &str = "https://github.com/3inspe-bot/FRo-Build/releases";
 +
-+/// FRo: FRo Update (`C:\FRo\FRo-Update.ps1`) installs the newest FRo build of FRo Files in a window of its own; without it, the
-+/// FRo releases page.
++/// FRo: FRo Update (`C:\FRo\bin\FRo-Update.exe`) installs the newest FRo build of FRo Files; without it, the FRo releases page.
 +fn run_fro_update() {
 +    std::thread::spawn(|| {
 +        #[cfg(windows)]
@@ -9828,6 +9827,11 @@ index 722091ad..2abc6618 100644
 +            use std::os::windows::process::CommandExt;
 +            const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 +            let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
++            // FRo Update, the program (C:\FRo\bin\FRo-Update.exe); else its script
++            let exe = std::path::PathBuf::from(format!("{drive}\\FRo\\bin\\FRo-Update.exe"));
++            if exe.is_file() && std::process::Command::new(&exe).args(["--app", "Files"]).spawn().is_ok() {
++                return;
++            }
 +            let script = std::path::PathBuf::from(format!("{drive}\\FRo\\FRo-Update.ps1"));
 +            if script.is_file() {
 +                match std::process::Command::new("powershell.exe")
@@ -9848,7 +9852,7 @@ index 722091ad..2abc6618 100644
  
  /// The About page's top: the logo beside the name (the brand wordmark, as on rustyfiles.com and the speed test card), drawn once per
  /// theme at twice its size so it stays sharp up to 200 % scaling.
-@@ -6368,19 +6409,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+@@ -6368,19 +6413,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
          card(
              p,
              L::FolderOpen,
@@ -9872,7 +9876,7 @@ index 722091ad..2abc6618 100644
          div()
              .px_1()
              .text_xs()
-@@ -6413,6 +6448,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+@@ -6413,6 +6452,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
              None,
              move || {
                  [
