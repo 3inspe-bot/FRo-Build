@@ -366,8 +366,11 @@ namespace FRo
                 a.Box.Enabled = true;
                 if (a.InstalledTag == null)
                 {
-                    // installed before FRo Update kept a record: it may already be newer, so it is offered, not ticked
-                    a.State.Text = "Installed build not known  ·  " + a.TargetTag + " can be installed";
+                    // installed before FRo Update kept a record (FRo Playbook 1.1.1 and older), so older than any build
+                    // with one: ticked, as its own update button may still install the original app
+                    a.State.Text = "Update: an older FRo build  →  " + a.TargetTag + (a.TargetDate != null ? " (" + a.TargetDate + ")" : "");
+                    a.State.ForeColor = Accent;
+                    a.Box.Checked = true;
                 }
                 else
                 {
