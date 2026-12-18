@@ -19,6 +19,7 @@
     ... -NoApps                no FRo app, FRo Mods alone (with -NoMods: only the Windows parts)
     ... -From C:\builds        use FRo-<App>.zip files from a folder instead of downloading
     ... -Tag test-12 -Update   (FRo-Update.ps1) the FRo build being installed; no retry at sign-in
+    ... -NoUpdates             (FRo Strong) the apps stay on this build: FRo Update checks and downloads nothing
 
   Needs internet (about 400 MB) unless -From is given. Log: C:\FRo\logs
 #>
@@ -30,7 +31,8 @@ param(
     [string]$From,
     [string]$Release = 'https://github.com/3inspe-bot/FRo-Build/releases/latest/download',
     [string]$Tag,
-    [switch]$Update
+    [switch]$Update,
+    [switch]$NoUpdates
 )
 
 $ErrorActionPreference = 'Stop'
@@ -762,7 +764,16 @@ if ($Apps.Count) { try {
     $upd = Join-Path $Here 'FRo-Update.ps1'
     if (Test-Path $upd) { Copy-Item $upd (Join-Path $Root 'FRo-Update.ps1') -Force }
     $updExe = Get-CsTool 'FRo-Update'
-    New-Shortcut (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Update.lnk') $updExe $Bin
+    $updLnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FRo Update.lnk'
+    New-Item -Path 'HKLM:\SOFTWARE\FRo' -Force | Out-Null
+    if ($NoUpdates) {
+        # FRo Strong: every app stays on this build; the apps' update buttons open FRo Update, which only says so
+        Set-ItemProperty 'HKLM:\SOFTWARE\FRo' 'Updates' 0 -Type DWord
+        Remove-Item $updLnk -Force -ErrorAction SilentlyContinue
+    } else {
+        if (-not $Update) { Remove-ItemProperty 'HKLM:\SOFTWARE\FRo' -Name 'Updates' -ErrorAction SilentlyContinue }
+        New-Shortcut $updLnk $updExe $Bin
+    }
 } catch { Say "  [FRo Update] $($_.Exception.Message)" 'Yellow' } }
 
 Say "FRo Install, by F4RIS: $(($Apps | ForEach-Object { $Names[$_] }) -join ', ')$(if ($Tag) { " (FRo build $Tag)" })" 'White'

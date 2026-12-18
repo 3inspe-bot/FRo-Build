@@ -52,12 +52,34 @@ namespace FRo
 
     static class Program
     {
+        static bool UpdatesOff()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64).OpenSubKey(@"SOFTWARE\FRo"))
+                {
+                    object v = k == null ? null : k.GetValue("Updates");
+                    return v is int && (int)v == 0;
+                }
+            }
+            catch (Exception) { return false; }
+        }
+
         [STAThread]
         static void Main(string[] args)
         {
             string app = null;
             for (int i = 0; i + 1 < args.Length; i++)
                 if (string.Equals(args[i], "--app", StringComparison.OrdinalIgnoreCase)) app = args[i + 1];
+
+            // FRo Strong keeps every app on the version it installed (HKLM\SOFTWARE\FRo, Updates = 0): nothing is checked or downloaded
+            if (UpdatesOff())
+            {
+                Application.EnableVisualStyles();
+                MessageBox.Show("Updates are off in FRo Strong: every FRo app stays on the version you installed, and nothing is checked or downloaded.\n\nTo move to a newer FRo build, install a newer FRo playbook.",
+                    "FRo Update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
             // As administrator: the installers write to Program Files and HKLM
             if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))

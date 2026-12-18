@@ -37,6 +37,13 @@ $Host.UI.RawUI.WindowTitle = "FRo Update: $Name"
 function Say([string]$m, [string]$c = 'Gray') { Write-Host $m -ForegroundColor $c }
 function Done([int]$code, [int]$wait = 6) { Say ''; Say "This window closes in $wait seconds." 'DarkGray'; Start-Sleep -Seconds $wait; exit $code }
 
+# FRo Strong keeps every app on the version it installed (HKLM\SOFTWARE\FRo, Updates = 0)
+if ((Get-ItemProperty 'HKLM:\SOFTWARE\FRo' -Name Updates -ErrorAction SilentlyContinue).Updates -eq 0) {
+    Say 'Updates are off in FRo Strong: every FRo app stays on the version you installed.' 'Yellow'
+    Say 'To move to a newer FRo build, install a newer FRo playbook.'
+    Done 0 8
+}
+
 # As administrator (the installers write to Program Files and HKLM)
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
