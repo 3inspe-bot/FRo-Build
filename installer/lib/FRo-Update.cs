@@ -38,6 +38,7 @@ namespace FRo
         public string InstalledTag;   // null: installed before FRo Update kept a record
         public string TargetTag;      // null: no build has it
         public string TargetDate;
+        public string Problem;        // the check-up: null when the app matches what FRo installed
         public CheckBox Box;
         public Label State;
     }
@@ -103,6 +104,8 @@ namespace FRo
         readonly TextBox log;
         readonly Button update, close;
         bool busy;
+        string afterUpdate;      // the check-up after an update, shown once by ShowResult
+        bool afterUpdateOk;
 
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -242,7 +245,11 @@ namespace FRo
 
         static bool IsInstalled(string key)
         {
-            if (InstalledTag(key) != null) return true;
+            return InstalledTag(key) != null || OnDisk(key);
+        }
+
+        static bool OnDisk(string key)
+        {
             string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             switch (key)
@@ -255,6 +262,32 @@ namespace FRo
                 case "Mods": return File.Exists(Path.Combine(pf, @"FRo Mods\FRoMods.exe"));
             }
             return false;
+        }
+
+        static string Recorded(string name)
+        {
+            using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\FRo\Apps"))
+                return k == null ? null : k.GetValue(name) as string;
+        }
+
+        // The check-up: null when the app on this PC is the one FRo Install put there for its build,
+        // or else what is wrong. FRo Install keeps the exe it installed and its SHA-256, so an exe
+        // replaced afterwards (by an original app's own updater, say) shows here.
+        static string Verify(string key)
+        {
+            if (!OnDisk(key)) return "it is not on this PC";
+            string exe = Recorded(key + ".Exe"), want = Recorded(key + ".Sha256");
+            if (string.IsNullOrEmpty(exe) || string.IsNullOrEmpty(want)) return null;   // a package, or an older FRo Install
+            if (!File.Exists(exe)) return "its program file is missing (" + exe + ")";
+            try
+            {
+                using (var sha = SHA256.Create())
+                using (var f = File.OpenRead(exe))
+                    if (BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant() != want.ToLowerInvariant())
+                        return "its program file was changed after FRo installed it";
+            }
+            catch (Exception e) { return "its program file can't be read: " + e.Message; }
+            return null;
         }
 
         static int Number(string tag)
@@ -330,6 +363,7 @@ namespace FRo
                 {
                     a.Installed = IsInstalled(a.Key);
                     a.InstalledTag = InstalledTag(a.Key);
+                    a.Problem = a.Installed && a.InstalledTag != null ? Verify(a.Key) : null;
                     a.TargetTag = null;
                     if (builds == null) continue;
                     var best = builds.Where(b => b.Assets.Contains("FRo-" + a.Key + ".zip")).OrderByDescending(b => b.Number).FirstOrDefault();
@@ -361,6 +395,15 @@ namespace FRo
                 if (!a.Installed) { a.State.Text = "Not installed"; continue; }
                 string have = a.InstalledTag ?? "not known";
                 if (a.TargetTag == null) { a.State.Text = "Installed: " + have + "  ·  no FRo build to update to"; continue; }
+                if (a.InstalledTag != null && a.Problem != null)
+                {
+                    // the record says it's current, but the app on disk is not the one FRo installed: put back
+                    a.Box.Enabled = true;
+                    a.Box.Checked = true;
+                    a.State.Text = "Not as FRo installed it (" + a.Problem + ")  →  reinstall " + a.TargetTag;
+                    a.State.ForeColor = Bad;
+                    continue;
+                }
                 if (a.InstalledTag != null && (a.InstalledTag == a.TargetTag || Number(a.InstalledTag) > Number(a.TargetTag)))
                 {
                     a.State.Text = "Up to date  ·  " + a.InstalledTag;
@@ -384,7 +427,17 @@ namespace FRo
                 }
             }
             RefreshButton();
-            if (error == null && apps.All(a => !a.Box.Enabled)) Log("Everything installed is up to date.");
+            if (afterUpdate != null)
+            {
+                status.Text = afterUpdate;
+                status.ForeColor = afterUpdateOk ? Good : Bad;
+                afterUpdate = null;
+            }
+            else if (error == null && apps.All(a => !a.Box.Enabled))
+            {
+                status.Text = "Everything installed is up to date ✓";
+                status.ForeColor = Good;
+            }
         }
 
         // ------------------------------------------------------------------ updating
@@ -412,11 +465,24 @@ namespace FRo
                     var exe = FindTManager();
                     if (exe != null) try { Process.Start("explorer.exe", "\"" + exe + "\""); } catch (Exception) { }
                 }
+                // The check-up: each app is checked against the build it was updated to
+                Log("");
+                Log("Checking the updated apps…");
+                var bad = new List<string>();
+                foreach (var a in picked)
+                {
+                    string have = InstalledTag(a.Key);
+                    string problem = have != a.TargetTag ? "FRo Install did not finish it (" + (have ?? "no build recorded") + ")" : Verify(a.Key);
+                    if (problem == null) Log("  ✓ " + a.Name + ": " + a.TargetTag + ", checked");
+                    else { Log("  ✗ " + a.Name + ": " + problem); bad.Add(a.Name); }
+                }
                 BeginInvoke(new Action(() =>
                 {
                     close.Enabled = true;
-                    var failed = picked.Where(a => InstalledTag(a.Key) != a.TargetTag).Select(a => a.Name).ToList();
-                    Log(failed.Count == 0 ? "Done: " + string.Join(", ", picked.Select(a => a.Name)) + " updated." : "Not updated: " + string.Join(", ", failed) + " (log: C:\\FRo\\logs).");
+                    afterUpdate = bad.Count == 0
+                        ? "Updated ✓  " + string.Join(", ", picked.Select(a => a.Name)) + " match the FRo build"
+                        : "Not updated: " + string.Join(", ", bad) + "  (log: C:\\FRo\\logs)";
+                    afterUpdateOk = bad.Count == 0;
                     Check();
                 }));
             });

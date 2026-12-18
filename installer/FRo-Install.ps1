@@ -293,7 +293,7 @@ function Get-CsTool([string]$Name) {
         try { Remove-Item $exe -Force -ErrorAction Stop }
         catch { Move-Item $exe ("$exe.old-" + [DateTime]::Now.Ticks) -Force }
     }
-    Run $csc @('/nologo', '/target:winexe', '/optimize+', '/r:System.Web.Extensions.dll', "/out:$exe", $src)
+    Run $csc @('/nologo', '/codepage:65001', '/target:winexe', '/optimize+', '/r:System.Web.Extensions.dll', "/out:$exe", $src)
     if (-not (Test-Path $exe)) { throw "$Name.exe was not compiled" }
     return $exe
 }
@@ -726,6 +726,21 @@ $Install.Mods = {
     Say "      FRo Mods installed in $ModsHome" 'Green'
 }
 
+# The exe of an installed FRo app (none for the Store-style packages, FRo Notes and FRo Player)
+function Get-MainExe([string]$App) {
+    $p = switch ($App) {
+        'Files'    { Join-Path $env:LOCALAPPDATA 'Programs\FRo Files\FRoFiles.exe' }
+        'Photos'   { Join-Path $PhotosHome 'FRoPhotos.exe' }
+        'Mods'     { Join-Path $ModsHome 'FRoMods.exe' }
+        'TManager' {
+            @((Join-Path $env:ProgramFiles 'FRo TManager\FRoTManager.exe'), (Join-Path $env:LOCALAPPDATA 'Programs\FRo TManager\FRoTManager.exe'),
+              (Join-Path $env:ProgramFiles 'FRoTManager\FRoTManager.exe'), (Join-Path $env:LOCALAPPDATA 'Programs\FRoTManager\FRoTManager.exe')) |
+                Where-Object { Test-Path $_ } | Select-Object -First 1
+        }
+    }
+    if ($p -and (Test-Path $p)) { return $p }
+}
+
 # --------------------------------------------------------------------- main
 # The FRo build installed (test-12, build-12), kept per app in HKLM\SOFTWARE\FRo\Apps: FRo Update
 # (FRo-Update.ps1, which the apps' update buttons run) compares it with the newest published build
@@ -754,6 +769,12 @@ foreach ($app in $Apps) {
         if ($Tag) {
             New-Item -Path 'HKLM:\SOFTWARE\FRo\Apps' -Force | Out-Null
             Set-ItemProperty 'HKLM:\SOFTWARE\FRo\Apps' $app $Tag
+            # FRo Update's check-up: the app's exe as installed, which it compares with the one on disk
+            $main = Get-MainExe $app
+            if ($main) {
+                Set-ItemProperty 'HKLM:\SOFTWARE\FRo\Apps' "$app.Exe" $main
+                Set-ItemProperty 'HKLM:\SOFTWARE\FRo\Apps' "$app.Sha256" (Get-FileHash $main -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
         }
     }
     catch { $failed += $app; Say "    [failed] $($Names[$app]): $($_.Exception.Message)" 'Red' }
