@@ -211,9 +211,13 @@ jobs:
         run: |
           $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          & $csc /nologo /codepage:65001 /target:winexe /optimize+ `
-            /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Xml.dll /r:System.Core.dll `
-            /out:out\FRo-Wizard.exe wizard\FRo-Wizard.cs wizard\WizardForm.cs wizard\PlaybookReader.cs
+          $refroot = 'C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework'
+          $refdir = Join-Path $refroot 'v4.8'
+          if (-not (Test-Path $refdir)) { $refdir = (Get-ChildItem $refroot -Directory | Where-Object Name -match '^v4\.' | Sort-Object Name -Descending | Select-Object -First 1).FullName }
+          Write-Host "WPF reference assemblies: $refdir"
+          & $csc /nologo /codepage:65001 /target:winexe /optimize+ /lib:"$refdir" `
+            /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Xml.dll /r:System.Core.dll `
+            /out:out\FRo-Wizard.exe wizard\FRo-Wizard.cs wizard\Ui.cs wizard\WizardWindow.cs wizard\PlaybookReader.cs
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path out\FRo-Wizard.exe)) { throw 'FRo-Wizard.exe was not compiled' }
       - name: Get the AME Wizard Core (official build)
         run: |
@@ -243,6 +247,22 @@ jobs:
           $szDir = if (Test-Path 'C:\Program Files\7-Zip\7z.exe') { 'C:\Program Files\7-Zip' } else { Split-Path (Get-Command 7z).Source }
           Copy-Item (Join-Path $szDir '7z.exe') $out\7z.exe
           if (Test-Path (Join-Path $szDir '7z.dll')) { Copy-Item (Join-Path $szDir '7z.dll') $out\7z.dll }
+          # The Inter typeface (SIL OFL), shipped so the window reads like AME Wizard's. Best-effort:
+          # if it cannot be fetched, FRo Wizard falls back to Windows' own Segoe UI.
+          try {
+            $r = Invoke-RestMethod -Headers $h 'https://api.github.com/repos/rsms/inter/releases/latest'
+            $a = $r.assets | Where-Object { $_.name -match '^Inter.*\.zip$' } | Select-Object -First 1
+            if ($a) {
+              Invoke-WebRequest -Headers $h $a.browser_download_url -OutFile inter.zip
+              Expand-Archive inter.zip inter-raw -Force
+              foreach ($w in 'Regular','Medium','SemiBold','Bold') {
+                $o = Get-ChildItem inter-raw -Recurse -Include "Inter-$w.otf","Inter-$w.ttf" | Select-Object -First 1
+                if ($o) { Copy-Item $o.FullName $out\ }
+              }
+              Copy-Item (Get-ChildItem inter-raw -Recurse -Include 'LICENSE.txt','OFL.txt' | Select-Object -First 1).FullName $out\Inter-LICENSE.txt -ErrorAction SilentlyContinue
+            }
+            if (Get-ChildItem $out -Filter 'Inter-*.?tf' -ErrorAction SilentlyContinue) { Write-Host 'Inter bundled.' } else { Write-Host 'Inter not bundled; using Segoe UI fallback.' }
+          } catch { Write-Host "Inter not bundled: $($_.Exception.Message)" }
           if (-not (Test-Path $out\TrustedUninstaller.CLI.exe)) { throw 'The Core is missing from the FRo Wizard folder' }
           Get-ChildItem $out | Select-Object Name, Length | Format-Table -AutoSize
       - uses: actions/upload-artifact@v4

@@ -19,4 +19,12 @@ your choices to the Core — is the only part made by F4RIS.
 7-Zip (7z.exe / 7z.dll), used to open the playbook file, is by Igor Pavlov and is under
 the GNU LGPL: https://www.7-zip.org/
 
+The Inter typeface (Inter-*.otf/ttf), used for the window text, is by Rasmus Andersson and
+the Inter Project Authors, under the SIL Open Font License 1.1 (see Inter-LICENSE.txt). If it
+is not present, FRo Wizard uses the system font instead.
+
+FRo Wizard's look takes inspiration from AME Wizard's design — its dark style, typeface and
+step-by-step flow — but no part of AME Wizard's own interface code or assets is used; only the
+open-source AME Wizard Core (above). FRo Wizard's window is a clean, original implementation.
+
 This NOTICE and the credit shown in FRo Wizard's window must be kept.

@@ -58,6 +58,8 @@ namespace FRo
                 TopLine = LineText(e["TopLine"]),
                 BottomLine = LineText(e["BottomLine"])
             };
+            string req = Attr(e, "IsRequired");
+            if (!string.IsNullOrEmpty(req)) page.IsRequired = req.Equals("true", StringComparison.OrdinalIgnoreCase);
 
             var opts = e["Options"];
             if (opts != null)
@@ -76,6 +78,10 @@ namespace FRo
                     if (!string.IsNullOrEmpty(chk)) o.IsChecked = chk.Equals("true", StringComparison.OrdinalIgnoreCase);
                     string en = Attr(oe, "IsEnabled");
                     if (!string.IsNullOrEmpty(en)) o.IsEnabled = en.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    // RadioImageOption extras (elements, not attributes)
+                    o.FileName = Text(oe, "FileName");
+                    o.GradientTop = Text(oe, "GradientTopColor");
+                    o.GradientBottom = Text(oe, "GradientBottomColor");
                     if (string.IsNullOrEmpty(o.Text)) o.Text = o.Name;
                     page.Options.Add(o);
                 }
