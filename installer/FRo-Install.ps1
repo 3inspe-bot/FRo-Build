@@ -17,6 +17,7 @@
     ... -Apps Notes,Player     only these apps
     ... -NoMods                every app but FRo Mods
     ... -From C:\builds        use FRo-<App>.zip files from a folder instead of downloading
+    ... -Tag test-12 -Update   (FRo-Update.ps1) the FRo build being installed; no retry at sign-in
 
   Needs internet (about 400 MB) unless -From is given. Log: C:\FRo\logs
 #>
@@ -25,7 +26,9 @@ param(
     [string[]]$Apps,
     [switch]$NoMods,
     [string]$From,
-    [string]$Release = 'https://github.com/3inspe-bot/FRo-Build/releases/latest/download'
+    [string]$Release = 'https://github.com/3inspe-bot/FRo-Build/releases/latest/download',
+    [string]$Tag,
+    [switch]$Update
 )
 
 $ErrorActionPreference = 'Stop'
@@ -716,11 +719,32 @@ $Install.Mods = {
 }
 
 # --------------------------------------------------------------------- main
-Say "FRo Install, by F4RIS: $(($Apps | ForEach-Object { $Names[$_] }) -join ', ')" 'White'
+# The FRo build installed (test-12, build-12), kept per app in HKLM\SOFTWARE\FRo\Apps: FRo Update
+# (FRo-Update.ps1, which the apps' update buttons run) compares it with the newest published build
+if (-not $Tag -and -not $From) {
+    if ($Release -match '/releases/download/([^/]+)/?$') { $Tag = $Matches[1] }
+    elseif ($Release -match '/releases/latest/download') {
+        try { $Tag = [string](Invoke-RestMethod -Uri 'https://api.github.com/repos/3inspe-bot/FRo-Build/releases/latest' -Headers @{ 'User-Agent' = 'FRo-Install' } -TimeoutSec 30).tag_name }
+        catch { Say "  [build] $($_.Exception.Message)" 'DarkGray' }
+    }
+}
+# FRo Update beside the other FRo tools, where the apps look for it
+try {
+    $upd = Join-Path $Here 'FRo-Update.ps1'
+    if (Test-Path $upd) { Copy-Item $upd (Join-Path $Root 'FRo-Update.ps1') -Force }
+} catch { Say "  [FRo Update] $($_.Exception.Message)" 'Yellow' }
+
+Say "FRo Install, by F4RIS: $(($Apps | ForEach-Object { $Names[$_] }) -join ', ')$(if ($Tag) { " (FRo build $Tag)" })" 'White'
 $failed = @()
 foreach ($app in $Apps) {
     Say "  $($Names[$app])..." 'White'
-    try { & $Install[$app] }
+    try {
+        & $Install[$app]
+        if ($Tag) {
+            New-Item -Path 'HKLM:\SOFTWARE\FRo\Apps' -Force | Out-Null
+            Set-ItemProperty 'HKLM:\SOFTWARE\FRo\Apps' $app $Tag
+        }
+    }
     catch { $failed += $app; Say "    [failed] $($Names[$app]): $($_.Exception.Message)" 'Red' }
 }
 try { Save-DefaultApps } catch { Say "  [default apps] $($_.Exception.Message)" 'Yellow' }
@@ -739,7 +763,9 @@ try {
 } catch { Say "  [accessibility] $($_.Exception.Message)" 'Yellow' }
 Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
 
-if ($failed.Count) {
+if ($Update) {
+    # FRo Update says itself what was updated; nothing is tried again at sign-in
+} elseif ($failed.Count) {
     # what did not install (no internet, for example) is tried again at the next sign-in
     Set-Content -Path (Join-Path $Here 'apps.txt') -Value $failed
     $user = "$env:USERDOMAIN\$env:USERNAME"

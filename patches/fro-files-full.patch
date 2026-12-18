@@ -8927,10 +8927,19 @@ index 09566a67..626710e3 100644
      fn ids_match_the_tools() {
          // python: fnv1a32("Aranacak metin") in scripts → 29b4f21c
 diff --git a/crates/rf-app/src/i18n_en.rs b/crates/rf-app/src/i18n_en.rs
-index 893bbc4e..a8f28b03 100644
+index 893bbc4e..58f58305 100644
 --- a/crates/rf-app/src/i18n_en.rs
 +++ b/crates/rf-app/src/i18n_en.rs
-@@ -970,7 +970,7 @@ pub const EN: &[(&str, &str)] = &[
+@@ -955,6 +955,8 @@ pub const EN: &[(&str, &str)] = &[
+     ("Yeniden başlatınca uygulanır.", "It is applied when you restart."),
+     ("Denetlenemedi:", "Could not check:"),
+     ("Sürümler sayfası", "Releases page"),
++    ("FRo Files'ı FRo günceller: en yeni FRo sürümünden, FRo olarak kalsın diye.", "FRo Files is updated by FRo, from the newest FRo build, so that it stays FRo."),
++    ("FRo ile güncelle", "Update with FRo"),
+     ("Yeniden başlat ve güncelle", "Restart and update"),
+     ("Güncellemeleri denetle", "Check for updates"),
+     ("Güncellemeler", "Updates"),
+@@ -970,7 +972,7 @@ pub const EN: &[(&str, &str)] = &[
      ("Bir daha gösterme", "Don't show again"),
      ("Aç / Kaydet pencerelerinde rustyfiles", "rustyfiles in Open / Save dialogs"),
      ("Uygulamaların dosya açma, kaydetme ve klasör seçme pencereleri rustyfiles ile açılır. Pencereye kendi seçeneklerini ekleyen uygulamalarda Windows'un penceresi açılır. Açık uygulamalarda, yeniden başlatınca geçerli olur.", "Apps' open, save and select-folder dialogs open in rustyfiles. Apps that add their own options to the dialog keep Windows' one. Apps already running pick it up once restarted."),
@@ -8939,7 +8948,7 @@ index 893bbc4e..a8f28b03 100644
      ("Dosya adı:", "File name:"),
      ("Klasör:", "Folder:"),
      ("Farklı kaydet", "Save as"),
-@@ -1771,7 +1771,7 @@ pub const EN: &[(&str, &str)] = &[
+@@ -1771,7 +1773,7 @@ pub const EN: &[(&str, &str)] = &[
      ("Silinme tarihi", "Date deleted"),
      ("Önceki aramaları temizle", "Clear previous searches"),
      ("Günlük dosyası", "Log file"),
@@ -8948,7 +8957,7 @@ index 893bbc4e..a8f28b03 100644
      ("Veri akışları", "Data streams"),
      ("Dosyanın içeriğinin yanında tutulan adlandırılmış akışlar (NTFS). İndirilen dosyalardaki Zone.Identifier bunlardan biridir.", "Named streams kept beside the file's content (NTFS). The Zone.Identifier of downloaded files is one of them."),
      ("Son klasörler", "Recent folders"),
-@@ -2357,7 +2357,7 @@ pub const EN: &[(&str, &str)] = &[
+@@ -2357,7 +2359,7 @@ pub const EN: &[(&str, &str)] = &[
      ("Tepsi simgelerini rustyfiles de toplasın (deneysel)", "Let rustyfiles collect tray icons too (experimental)"),
      ("Açıkken rustyfiles, programların bildirim alanına gönderdiği simge iletilerini Explorer'ın görev çubuğu penceresinin önünde bir pencereyle karşılar, kendine kaydeder ve her iletiyi değiştirmeden Explorer'a da iletir; Explorer'ın kendi tepsisi aynen çalışır. Dock simgeleri henüz göstermez. Kapatınca ya da rustyfiles durunca bu pencere kaldırılır ve programlardan simgelerini yeniden eklemeleri istenir. Her ileti Explorer'a da gittiği için Explorer'ın kendi listesi eksiksiz kalır.", "When on, rustyfiles receives the icon messages that programs send to the notification area with a window placed in front of the Explorer taskbar's window, keeps them, and also passes every message on to Explorer unchanged; Explorer's own tray works exactly as before. The dock does not show the icons yet. When you turn it off, or when rustyfiles stops, this window is removed and programs are asked to add their icons again. Because every message also goes to Explorer, Explorer's own list stays complete."),
      ("Windows görev çubuğunu gizle (deneysel)", "Hide the Windows taskbar (experimental)"),
@@ -8957,7 +8966,7 @@ index 893bbc4e..a8f28b03 100644
      ("Gizli simgeleri göster", "Show hidden icons"),
      ("Gizli simge yok. Simgeleri buraya sürükleyin.", "No hidden icons. Drag icons here to hide them."),
      ("Önizleme paneli yeri", "Preview pane position"),
-@@ -2682,7 +2682,9 @@ pub const EN: &[(&str, &str)] = &[
+@@ -2682,7 +2684,9 @@ pub const EN: &[(&str, &str)] = &[
      ("Her alıntıyı Resimler içindeki Ekran Görüntüleri klasörüne kaydet", "Save every snip to Pictures > Screenshots"),
      ("Alıntı alınınca ses çal", "Play a sound when a snip is taken"),
      ("Bir alan seçip bırakınca kısa, yumuşak bir ses duyulur.", "A short, soft sound plays when you let go of the area you chose."),
@@ -8968,7 +8977,7 @@ index 893bbc4e..a8f28b03 100644
      ("Panoya kopyalandı", "Copied to the clipboard"),
      ("Panoya kopyalandı ve kaydedildi", "Copied to the clipboard and saved"),
      ("Kaydedildi", "Saved"),
-@@ -2706,9 +2708,9 @@ pub const EN: &[(&str, &str)] = &[
+@@ -2706,9 +2710,9 @@ pub const EN: &[(&str, &str)] = &[
      ("Başlat, arama ve denetim merkeziyle ekranın altında üç yüzen ada.\nKendi masaüstümüz (duvar kâğıdı ve simgeler), Explorer'ınkinin üstünde.\nProgramların tepsi simgeleri Dock'ta.\nDock çalıştığı sürece Windows görev çubuğu gizlenir; Dock durunca geri gelir.\nWindows tuşu ve Alt+Tab, Windows'unkini değil rustyfiles'ınkini açar.", "Three floating islands at the bottom of the screen, with Start, search and the control centre.\nOur own desktop (wallpaper and icons), over Explorer's.\nThe programs' tray icons are in the Dock.\nWhile the Dock runs, Windows' taskbar is hidden; it comes back when the Dock stops.\nThe Windows key and Alt+Tab open rustyfiles' Start and switcher, not Windows'."),
      ("Masaüstü Dock'la birlikte gelir: açıp kapatmak için Dock sayfasındaki Dock anahtarı kullanılır. Burada yalnızca masaüstünün kendi seçimleri vardır.", "The desktop comes with the Dock: turn it on or off with the Dock switch on the Dock page. Only the desktop's own choices are here."),
      ("Hepsini aç", "Turn all on"),
@@ -8981,7 +8990,7 @@ index 893bbc4e..a8f28b03 100644
      ("Görev çubuğu gizlenemedi: geri getirme kaydı yazılamadığı için hiçbir şey gizlenmez.", "The taskbar could not be hidden: the restore record could not be written, so nothing is hidden."),
      ("Windows tuşu ve Alt+Tab çalışmıyor: Windows klavye kancasını vermedi.", "The Windows key and Alt+Tab are not working: Windows refused the keyboard hook."),
      ("Masaüstü başlatılamadı.", "The desktop could not be started."),
-@@ -2719,7 +2721,7 @@ pub const EN: &[(&str, &str)] = &[
+@@ -2719,7 +2723,7 @@ pub const EN: &[(&str, &str)] = &[
      ("Diğer parçalar çalışmaya devam ediyor.", "The other parts keep running."),
      ("Dock, ekranın altındaki üç yüzen adadır: Başlat ve arama, uygulamalar, sistem simgeleri ve saat. Tek anahtarla açılır ve gereken her şeyi birlikte getirir. Varsayılan olarak kapalıdır.", "The dock is three floating islands at the bottom of the screen: Start and search, apps, system icons and the clock. One switch turns it on and brings everything it needs. It is off by default."),
      ("Windows tuşu ve Alt+Tab için klavye, sistem genelinde bir kancayla dinlenir; yalnızca Windows tuşuna tek başına basmaya (ve Windows tuşuyla E ya da D'ye) ve Alt+Tab'a (açıkken Sekme, oklar, Enter, Esc ve Alt'ı bırakmaya da) bakılır, başka hiçbir tuşu saklamaz, kaydetmez ya da başka yere göndermez. Windows'un kendi Başlat menüsü ve öndeki programın menü çubuğu açılmasın diye tek bir görünmez, hiçbir şey yapmayan tuş gönderilir. Explorer kabuk değilken Win+E bir rustyfiles penceresi açar, Win+D masaüstünü gösterir; Windows tuşlu diğer kısayollara dokunulmaz. rustyfiles durursa ya da takılırsa Windows eski davranışına döner.", "For the Windows key and Alt+Tab the keyboard is listened to with a system-wide hook; it only looks at the Windows key pressed alone (and the Windows key with E or D) and at Alt+Tab (and, while the switcher is open, Tab, the arrows, Enter, Esc and releasing Alt), and does not keep, record or forward any other key. So that Windows' own Start menu and the foreground program's menu bar do not open, one invisible key that does nothing is sent. While Explorer is not the shell, Win+E opens a rustyfiles window and Win+D shows the desktop; other shortcuts with the Windows key are left alone. If rustyfiles stops or hangs, Windows goes back to its old behaviour."),
@@ -8990,7 +8999,7 @@ index 893bbc4e..a8f28b03 100644
      ("Komut", "Command"),
      ("Dock'u her ekranda göster", "Show the dock on every monitor"),
      ("Birden çok ekranınız varsa her ekranın altında bir dock bulunur: Başlat logosu ve arama, uygulamalar, saat ve zil. Hava durumu, tepsi simgeleri, ağ ve ses düğmeleri yalnızca ana ekrandaki dock'ta kalır. Ekran dar kalırsa önce arama alanı düğmeye dönüşür, sonra zil gider. Kapalıyken ya da tek ekranda dock yalnızca ana ekrandadır.", "With more than one monitor, every monitor gets a dock at its bottom: the Start logo and search, the apps, the clock and the bell. The weather, the tray icons and the network and volume buttons stay in the dock on the main monitor. On a narrow monitor the search field becomes a button first, then the bell goes. Off, or with one monitor, the dock is on the main monitor only."),
-@@ -3342,5 +3344,60 @@ pub const EN: &[(&str, &str)] = &[
+@@ -3342,5 +3346,60 @@ pub const EN: &[(&str, &str)] = &[
      // Add-on cards: a check and a settings button of their own
      ("Güncel", "Up to date"),
      ("HyperTask ayarları", "HyperTask settings"),
@@ -9695,7 +9704,7 @@ index ab57c236..0e76e98e 100644
          Sub::Admin => "admin",
          Sub::Developer => "developer",
 diff --git a/crates/rf-app/src/settings_view.rs b/crates/rf-app/src/settings_view.rs
-index 722091ad..81ce9124 100644
+index 722091ad..2abc6618 100644
 --- a/crates/rf-app/src/settings_view.rs
 +++ b/crates/rf-app/src/settings_view.rs
 @@ -41,10 +41,12 @@ pub enum Page {
@@ -9775,7 +9784,27 @@ index 722091ad..81ce9124 100644
              button("log-open", p, t!("Klasörde göster"), |_, cx| {
                  if let Some(path) = crate::logfile::path() {
                      // (after this window's own update: a window cannot be given a tab while it handles the click, and a second
-@@ -6303,9 +6311,13 @@ fn download_update_now(cx: &mut App) {
+@@ -6158,7 +6166,9 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
+     use crate::installer::State;
+     let state = crate::installer::state();
+     let text = match &state {
+-        State::NotInstalled => t!("Bu kopya kurulum programıyla kurulmadı: güncellemeleri GitHub'dan indirin.").to_string(),
++        // (FRo: FRo Files is not installed with the original's setup, and is updated by FRo Update from the newest FRo build:
++        // the original's releases would put rustyfiles in its place)
++        State::NotInstalled => t!("FRo Files'ı FRo günceller: en yeni FRo sürümünden, FRo olarak kalsın diye.").to_string(),
+         State::Store => t!("Güncellemeleri Microsoft Store getirir.").to_string(),
+         State::StoreUpdate => t!("Microsoft Store'da yeni sürüm var.").to_string(),
+         State::Idle => t!("Güncellemeler GitHub'dan gelir.").to_string(),
+@@ -6171,7 +6181,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
+         State::Failed(e) => format!("{} {e}", t!("Denetlenemedi:")),
+     };
+     let control = match state {
+-        State::NotInstalled => button("upd-web", p, t!("Sürümler sayfası"), |_, _| open_url(RELEASES_URL)),
++        State::NotInstalled => button("upd-fro", p, t!("FRo ile güncelle"), |_, _| run_fro_update()),
+         // (the app's own page in the Store, Store ID 9N240DPGLG00: its updates are offered there)
+         State::Store => h_flex()
+             .gap_2()
+@@ -6303,11 +6313,42 @@ fn download_update_now(cx: &mut App) {
      .detach();
  }
  
@@ -9787,9 +9816,39 @@ index 722091ad..81ce9124 100644
  const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
 +#[allow(dead_code)]
  const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
- const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
+-const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
++const FRO_RELEASES_URL: &str = "https://github.com/3inspe-bot/FRo-Build/releases";
++
++/// FRo: FRo Update (`C:\FRo\FRo-Update.ps1`) installs the newest FRo build of FRo Files in a window of its own; without it, the
++/// FRo releases page.
++fn run_fro_update() {
++    std::thread::spawn(|| {
++        #[cfg(windows)]
++        {
++            use std::os::windows::process::CommandExt;
++            const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
++            let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
++            let script = std::path::PathBuf::from(format!("{drive}\\FRo\\FRo-Update.ps1"));
++            if script.is_file() {
++                match std::process::Command::new("powershell.exe")
++                    .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
++                    .arg(&script)
++                    .args(["-App", "Files"])
++                    .creation_flags(CREATE_NEW_CONSOLE)
++                    .spawn()
++                {
++                    Ok(_) => return,
++                    Err(e) => log::warn!("FRo Update could not start: {e}"),
++                }
++            }
++        }
++        let _ = rf_win::shell::open(std::path::Path::new(FRO_RELEASES_URL));
++    });
++}
  
-@@ -6368,19 +6380,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+ /// The About page's top: the logo beside the name (the brand wordmark, as on rustyfiles.com and the speed test card), drawn once per
+ /// theme at twice its size so it stays sharp up to 200 % scaling.
+@@ -6368,19 +6409,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
          card(
              p,
              L::FolderOpen,
@@ -9813,7 +9872,7 @@ index 722091ad..81ce9124 100644
          div()
              .px_1()
              .text_xs()
-@@ -6413,6 +6419,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+@@ -6413,6 +6448,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
              None,
              move || {
                  [

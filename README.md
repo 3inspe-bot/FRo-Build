@@ -27,6 +27,18 @@ The FRo apps by F4RIS, built on GitHub from the original source of each app with
   powershell -ExecutionPolicy Bypass -File FRo-Install.ps1 -Apps Notes,Player
   ```
 
+## Updates inside the apps (FRo Update)
+
+The update buttons of FRo TManager (Settings › Updates › **Update with FRo**) and FRo Files
+(Settings › About › **Update with FRo**) run `C:\FRo\FRo-Update.ps1`: it installs the newest
+**published** FRo build of that app (`releases/latest`), so the app stays FRo. The originals'
+own updaters are off: they would install Argus or rustyfiles over the FRo app. FRo Install keeps
+the build it installed per app in `HKLM\SOFTWARE\FRo\Apps`, and FRo Update compares it with
+the newest one. A new FRo build exists only once it is built and published (below).
+
+بالعربي: زر **Update with FRo** في FRo TManager و FRo Files يثبت آخر نسخة FRo منشورة من هنا
+(فيها تعديلاتك)، مو نسخة Argus أو rustyfiles الأصلية. النسخة الجديدة تطلع لما تسوي Build ثم Publish.
+
 ## Updating to the newest code of the originals
 
 1. **Actions › Build FRo apps › Run workflow**, with *latest*. Each app's newest code is
