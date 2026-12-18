@@ -4,6 +4,22 @@
  "sweep": [],
  "rules": [
   [
+   "\"directlook.rc\", \"directlook\")",
+   "\"directlook.rc\", \"FRoLook\")"
+  ],
+  [
+   "\"rustyfiles.rc\", \"rustyfiles\")",
+   "\"rustyfiles.rc\", \"FRoFiles\")"
+  ],
+  [
+   "rustc-link-arg-bin=directlook",
+   "rustc-link-arg-bin=FRoLook"
+  ],
+  [
+   "rustc-link-arg-bin=rustyfiles",
+   "rustc-link-arg-bin=FRoFiles"
+  ],
+  [
    "rustyfiles-shellguard-escape",
    "FRoFiles-ShellGuard-escape"
   ],

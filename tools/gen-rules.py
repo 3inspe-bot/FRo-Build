@@ -21,6 +21,16 @@ APPS = {
     'Player':   ('fro-player-full.patch', r'screenbox|tung h\.', ['Screenbox/Strings/**/*.resw']),
     'Mods':     ('fro-mods-full.patch', r'windhawk|ramen software', ['src/windhawk-frontend/apps/windhawk-frontend/src/locales/**/*.json', 'src/windhawk/app/rsrc.rc']),
 }
+# Rules the patch cannot show, because the original wrote these lines after the pinned commit:
+# the names of the programs (bin targets) in rustyfiles' build script
+EXTRA = {
+    'Files': {
+        'rustc-link-arg-bin=rustyfiles': 'rustc-link-arg-bin=FRoFiles',
+        'rustc-link-arg-bin=directlook': 'rustc-link-arg-bin=FRoLook',
+        '"rustyfiles.rc", "rustyfiles")': '"rustyfiles.rc", "FRoFiles")',
+        '"directlook.rc", "directlook")': '"directlook.rc", "FRoLook")',
+    },
+}
 TOKEN = re.compile(r"[A-Za-z0-9_.\-]+|\s+|.")
 NEW = re.compile(r'fro|f4ris', re.I)
 
@@ -79,6 +89,7 @@ for app, (patch, old, sweep) in APPS.items():
             rules[a] = b
     # a token with a trailing full stop is the token at the end of a sentence
     rules = {a: b for a, b in rules.items() if not (a.endswith('.') and a[:-1] in rules)}
+    rules.update(EXTRA.get(app, {}))
     out = {
         'app': app,
         'old': old,
