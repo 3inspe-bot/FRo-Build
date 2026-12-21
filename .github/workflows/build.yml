@@ -24,11 +24,12 @@ on:
       source:
         description: 'Code of the original apps'
         type: choice
-        default: 'pinned: the tested commits, as a test build'
+        default: 'stable: newest stable release of each original, as a test build'
         options:
+          - 'stable: newest stable release of each original, as a test build'
+          - 'release: newest stable release of each original, straight to users'
           - 'pinned: the tested commits, as a test build'
-          - 'latest: newest code, as a test build'
-          - 'release: the tested commits, straight to users'
+          - 'latest: newest code (betas too), as a test build'
           - 'installer: the apps of the newest build, with this FRo Install and FRo Update, as a test build'
 
 permissions:
@@ -41,6 +42,8 @@ concurrency:
 env:
   FRO_AUTO: ${{ github.event_name == 'schedule' && '1' || '' }}
   FRO_LATEST: ${{ (github.event_name == 'schedule' || startsWith(inputs.source, 'latest')) && '1' || '' }}
+  # the newest stable release of each original (never older than the pinned commit): a push, and by hand
+  FRO_STABLE: ${{ (github.event_name == 'push' || startsWith(inputs.source, 'stable') || startsWith(inputs.source, 'release')) && '1' || '' }}
   FRO_TEST: ${{ github.event_name != 'schedule' && !startsWith(inputs.source, 'release') && '1' || '' }}
 
 jobs:
@@ -154,9 +157,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if ($env:FRO_LATEST) { ./build/FRo-Build.ps1 -App ${{ matrix.app }} -Out out -Latest }
+          elseif ($env:FRO_STABLE) { ./build/FRo-Build.ps1 -App ${{ matrix.app }} -Out out -Stable }
           else { ./build/FRo-Build.ps1 -App ${{ matrix.app }} -Out out }
 
-      - if: always() && env.FRO_LATEST
+      - if: always() && (env.FRO_LATEST || env.FRO_STABLE)
         uses: actions/upload-artifact@v4
         with:
           name: report-${{ matrix.app }}

@@ -17,13 +17,19 @@
   With -Latest it takes the newest code of the original instead of the pinned commit
   and puts the FRo changes on it with build\FRo-Rebrand.ps1, which writes what it did
   to <Out>\reports\<App>.md.
+
+  With -Stable it takes the original's newest stable release (its newest tag that is a
+  plain version: v1.3.2, 10.1.0.1221; no beta, rc or preview), the same way. Only forward:
+  when the pinned commit is not older than that release (a pin on a newer beta, say), the
+  pinned commit is built as it is.
 #>
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('TManager', 'Files', 'Photos', 'Notes', 'Player', 'Mods')]
     [string]$App,
     [string]$Out = 'out',
-    [switch]$Latest
+    [switch]$Latest,
+    [switch]$Stable
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,10 +73,40 @@ function Try-Run([string]$Exe, [object[]]$A = @()) {
     return ($LASTEXITCODE -eq 0)
 }
 
+# The original's newest stable release: its newest tag that is a plain version number
+function Get-StableTag([string]$Dir) {
+    $tags = @(& git -C $Dir tag -l | Where-Object { $_ -match '^v?\d+(\.\d+)+$' })
+    if (-not $tags.Count) { return $null }
+    return ($tags | Sort-Object { [version](($_ -replace '^v', '') -replace '^(\d+)$', '$1.0') } | Select-Object -Last 1)
+}
+
 # The original source at the exact commit the FRo changes were made on, with the changes applied
 function Get-Source([string]$Key) {
     $r = $Repos[$Key]
     $dir = Join-Path $Src $Key
+    if ($Stable) {
+        if (-not (Test-Path (Join-Path $dir '.git'))) { Run git @('-c', 'core.autocrlf=false', 'clone', '--no-checkout', $r.Url, $dir) }
+        Run git @('-C', $dir, 'config', 'core.autocrlf', 'false')
+        $tag = Get-StableTag $dir
+        $tagCommit = if ($tag) { (& git -C $dir rev-list -n 1 "refs/tags/$tag") } else { $null }
+        & git -C $dir merge-base --is-ancestor $r.Commit "refs/tags/$tag" 2>$null
+        $forward = $tag -and ($LASTEXITCODE -eq 0) -and ($tagCommit -ne $r.Commit)
+        $reportDir = Join-Path ([IO.Path]::GetFullPath((Join-Path $Root $Out))) 'reports'
+        New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
+        $report = Join-Path $reportDir "$Key.md"
+        if ($forward) {
+            Write-Host "Newest stable release of the original: $tag" -ForegroundColor Cyan
+            $script:StableTag = $tag
+            & (Join-Path $PSScriptRoot 'FRo-Rebrand.ps1') -App $Key -Dir $dir -Pin $r.Commit -Patch (Join-Path $Root "patches\$($r.Patch)") -Upstream "refs/tags/$tag" -Report $report
+            return $dir
+        }
+        Write-Host "Newest stable release of the original: $tag; the pinned commit is not older, so it is built" -ForegroundColor Cyan
+        Set-Content -Path $report -Encoding UTF8 -Value @("## $Key", '', "Newest stable release: $tag. The pinned commit ``$($r.Commit)`` is not older than it, so the pinned commit is built with the FRo patch, unchanged.")
+        Run git @('-C', $dir, 'checkout', '-q', '-f', '-B', 'fro', $r.Commit)
+        Run git @('-C', $dir, 'clean', '-q', '-fd')
+        Run git @('-C', $dir, 'apply', '--binary', '--whitespace=nowarn', (Join-Path $Root "patches\$($r.Patch)"))
+        return $dir
+    }
     if ($Latest) {
         # the whole history: the merge needs the pinned commit and everything after it
         if (-not (Test-Path (Join-Path $dir '.git'))) { Run git @('-c', 'core.autocrlf=false', 'clone', '--no-checkout', $r.Url, $dir) }
@@ -295,6 +331,8 @@ switch ($App) {
 
         # The ready-made parts, read out of the official installer (it is not run)
         $setup = Join-Path $Tmp 'mods-upstream-setup.exe'
+        # built on a newer stable release: that release's own installer has the matching parts
+        if ($Stable -and $script:StableTag) { $ModsUpstream = "https://github.com/ramensoftware/windhawk/releases/download/$($script:StableTag)/windhawk_setup.exe" }
         Invoke-WebRequest -UseBasicParsing -Uri $ModsUpstream -OutFile $setup
         $up = Join-Path $Tmp 'mods-upstream'
         if (Test-Path $up) { Remove-Item $up -Recurse -Force }
