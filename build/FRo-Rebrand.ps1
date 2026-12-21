@@ -206,6 +206,25 @@ if ($swept.Count) {
     foreach ($f in $swept | Select-Object -First 30) { Note "- ``$f``" }
 }
 
+# FRo lines of the patch no longer anywhere in the code: where both changed the same lines the
+# original's were taken, and code the original moved to another file comes without the FRo changes.
+# Most are comments the original reworded; one that is code is a FRo change lost: a person looks
+$have = New-Object 'System.Collections.Generic.HashSet[string]'
+foreach ($l in Invoke-Git grep -h -I -F -e FRo -e F4RIS -- .) { [void]$have.Add($l.Trim()) }
+$lost = New-Object System.Collections.Generic.List[string]
+$file = $null
+foreach ($l in [IO.File]::ReadLines((Resolve-Path $Patch).Path)) {
+    if ($l.StartsWith('+++ ')) { $file = $l.Substring(4) -replace '^b/', ''; continue }
+    if (-not $l.StartsWith('+') -or -not $file -or $file -match '\.(md|txt)$' -or $file -match '(^|/)locales?/') { continue }
+    $s = $l.Substring(1).Trim()
+    if ($s.Length -gt 12 -and $s -cmatch 'FRo|F4RIS' -and -not $have.Contains($s) -and (Test-Path (Join-Path $Dir $file))) { $lost.Add("``$file``: $s") }
+}
+if ($lost.Count) {
+    Note ''
+    Note "FRo lines of the patch not found after the merge ($($lost.Count)): reworded comments, or FRo changes lost. Look at each before publishing (first 40):"
+    foreach ($l in $lost | Select-Object -First 40) { Note "- $($l.Substring(0, [Math]::Min(200, $l.Length)))" }
+}
+
 # a name of the original left in a language file, for a person to look at
 $leftNames = New-Object System.Collections.Generic.List[string]
 $oldRx = [regex]::new('(?<![A-Za-z0-9_])(?:' + $cfg.old + ')(?![A-Za-z0-9_])', 'IgnoreCase')
