@@ -5,12 +5,16 @@
 //   FRo-Snip.exe            wait for Win+Shift+S (one copy per user session)
 //   FRo-Snip.exe --now      start a snip at once, as the key does
 //
-// The snip itself is FRo Files' own. So that it comes at once, FRo Snip keeps
+// The snip itself is FRo Files' own, or the original rustyfiles' (its "--snip",
+// for a Windows with the original apps in place of the FRo ones). With FRo Files,
+// so that it comes at once, FRo Snip keeps
 // one "FRoFiles.exe --snip-wait" in the background: FRo Files already started,
 // with no window, waiting for the signal (the event Local\FRo.Snip.Go) that
 // this program sets on the key. When no process waits, "FRoFiles.exe --snip"
 // opens the snip as a separate process that ends when the snip is over (slower:
 // a whole start of FRo Files), and the waiting one is started again for the next.
+// The original has no waiting process: each snip is "rustyfiles.exe --snip".
+// With neither installed the key is left to Windows.
 //
 // Built by FRo Setup with the C# compiler of the .NET Framework that every
 // Windows has, so the playbook carries no ready-made program.
@@ -77,6 +81,10 @@ static class FRoSnip
     static uint mainThread;
     static bool lwin, rwin, shift, ctrl, alt;
     static bool sTaken;     // the S key went to the snip: its repeats and its release go nowhere
+    // the app that takes the snip, looked for every few seconds off the hook (a hook must answer at
+    // once: no disk there); null: none installed, the key is Windows'
+    static volatile string app;
+    static bool IsFRo(string exe) { return exe != null && Path.GetFileName(exe).Equals("FRoFiles.exe", StringComparison.OrdinalIgnoreCase); }
 
     [STAThread]
     static int Main(string[] args)
@@ -91,8 +99,10 @@ static class FRoSnip
             proc = Hook;
             IntPtr hook = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
             if (hook == IntPtr.Zero) return 2;
+            app = FindFiles();
+            new Thread(() => { while (true) { Thread.Sleep(5000); app = FindFiles(); } }) { IsBackground = true }.Start();
             // the waiting FRo Files, ready for the first press
-            if (!Waiting()) Run("--snip-wait");
+            if (IsFRo(app) && !Waiting()) Run("--snip-wait");
             MSG msg;
             while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
             {
@@ -130,7 +140,7 @@ static class FRoSnip
                     // while another program had the input would otherwise stay "down" here)
                     bool win = (lwin || rwin) && (Held(VK_LWIN) || Held(VK_RWIN));
                     bool sh = shift && Held(VK_SHIFT);
-                    if (win && sh && !ctrl && !alt)
+                    if (win && sh && !ctrl && !alt && app != null)
                     {
                         sTaken = true;
                         Mask();
@@ -177,6 +187,10 @@ static class FRoSnip
         // one snip at a time: a second press while the first is still opening is dropped
         if ((DateTime.UtcNow - last).TotalMilliseconds < 800) return true;
         last = DateTime.UtcNow;
+        string exe = app ?? FindFiles();
+        if (exe == null) return false;
+        // the original: a snip of its own each time
+        if (!IsFRo(exe)) return Run("--snip");
         // the fast way: the waiting FRo Files takes the snip at once
         IntPtr go = OpenEvent(EVENT_MODIFY_STATE, false, GO);
         if (go != IntPtr.Zero)
@@ -223,6 +237,9 @@ static class FRoSnip
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"FRo Files\FRoFiles.exe"),
             // a copy kept together, as in the test kit
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FRoFiles.exe"),
+            // the original rustyfiles, as its own setup installs it (Velopack, per user)
+            Path.Combine(local, @"rustyfiles\current\rustyfiles.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"rustyfiles\rustyfiles.exe"),
         };
         foreach (string p in places) if (File.Exists(p)) return p;
         return null;
