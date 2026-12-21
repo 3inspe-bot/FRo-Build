@@ -11,13 +11,14 @@
 # release also has FRo-Update.exe, FRo Update, the program that updates the FRo apps on a PC to
 # the newest FRo build: it is not installed with them, and no app updates itself. And FRo-Wizard.zip,
 # FRo Wizard: the F4RIS window that runs an FRo playbook, on the open-source AME Wizard Core (MIT).
+# And FRo-Toolbox.zip, FRo Toolbox: F4RIS's own settings tool (startup, apps, features, devices, power).
 # (The automatic-build parts below, auto-N, ran on a nightly schedule, which is gone.)
 name: Build FRo apps
 
 on:
   push:
     branches: [main]
-    paths: ['patches/**', 'build/**', 'installer/**', 'wizard/**', '.github/workflows/**']
+    paths: ['patches/**', 'build/**', 'installer/**', 'wizard/**', 'toolbox/**', '.github/workflows/**']
   workflow_dispatch:
     inputs:
       source:
@@ -70,7 +71,7 @@ jobs:
           elif [ "${{ github.event_name }}" = "push" ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
             echo "$changed"
-            if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '^(installer/|wizard/|README\.md$)'; then reuse=true; fi
+            if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '^(installer/|wizard/|toolbox/|README\.md$)'; then reuse=true; fi
           fi
           from=""
           if [ "$reuse" = true ]; then
@@ -272,11 +273,61 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # FRo Toolbox (toolbox/): F4RIS's own settings tool, one exe on .NET Framework 4.8 (in every Windows 10/11).
+  toolbox:
+    name: FRo Toolbox
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile FRo-Toolbox.exe
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $out = 'FRo-Toolbox'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $refroot = 'C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework'
+          $refdir = Join-Path $refroot 'v4.8'
+          if (-not (Test-Path $refdir)) { $refdir = (Get-ChildItem $refroot -Directory | Where-Object Name -match '^v4\.' | Sort-Object Name -Descending | Select-Object -First 1).FullName }
+          Write-Host "Reference assemblies: $refdir"
+          $src = (Get-ChildItem toolbox -Filter *.cs).FullName
+          & $csc /nologo /codepage:65001 /target:winexe /optimize+ /lib:"$refdir" `
+            /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Xml.dll /r:System.Core.dll /r:System.Management.dll `
+            /out:$out\FRo-Toolbox.exe $src
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out\FRo-Toolbox.exe)) { throw 'FRo-Toolbox.exe was not compiled' }
+          Copy-Item toolbox\README.txt, toolbox\NOTICE.txt $out\
+          # Inter (SIL OFL), best-effort; without it the window uses Segoe UI.
+          $h = @{ 'User-Agent' = 'FRo-Build' }
+          try {
+            $r = Invoke-RestMethod -Headers $h 'https://api.github.com/repos/rsms/inter/releases/latest'
+            $a = $r.assets | Where-Object { $_.name -match '^Inter.*\.zip$' } | Select-Object -First 1
+            if ($a) {
+              Invoke-WebRequest -Headers $h $a.browser_download_url -OutFile inter.zip
+              Expand-Archive inter.zip inter-raw -Force
+              foreach ($w in 'Regular','Medium','SemiBold','Bold') {
+                $o = Get-ChildItem inter-raw -Recurse -Include "Inter-$w.otf","Inter-$w.ttf" | Select-Object -First 1
+                if ($o) { Copy-Item $o.FullName $out\ }
+              }
+              Copy-Item (Get-ChildItem inter-raw -Recurse -Include 'LICENSE.txt','OFL.txt' | Select-Object -First 1).FullName $out\Inter-LICENSE.txt -ErrorAction SilentlyContinue
+            }
+            if (Get-ChildItem $out -Filter 'Inter-*.?tf' -ErrorAction SilentlyContinue) { Write-Host 'Inter bundled.' } else { Write-Host 'Inter not bundled; using Segoe UI fallback.' }
+          } catch { Write-Host "Inter not bundled: $($_.Exception.Message)" }
+          Get-ChildItem $out | Select-Object Name, Length | Format-Table -AutoSize
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toolbox
+          path: FRo-Toolbox
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: Release
-    needs: [check, build, update-tool, wizard]
+    needs: [check, build, update-tool, wizard, toolbox]
     # the nightly build is released with the apps that built (an app that did not stays on its last build)
-    if: ${{ !cancelled() && needs.check.outputs.build == 'true' && needs.update-tool.result == 'success' && needs.wizard.result == 'success' && (needs.build.result == 'success' || (needs.check.outputs.reuse == 'true' && needs.build.result == 'skipped') || github.event_name == 'schedule') }}
+    if: ${{ !cancelled() && needs.check.outputs.build == 'true' && needs.update-tool.result == 'success' && needs.wizard.result == 'success' && needs.toolbox.result == 'success' && (needs.build.result == 'success' || (needs.check.outputs.reuse == 'true' && needs.build.result == 'skipped') || github.event_name == 'schedule') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -313,6 +364,7 @@ jobs:
           (cd dist-installer && zip -q -r -X "$GITHUB_WORKSPACE/dist/FRo-Installer.zip" .)
           cp artifacts/update-tool/FRo-Update.exe dist/FRo-Update.exe
           (cd artifacts/wizard && zip -q -r -X "$GITHUB_WORKSPACE/dist/FRo-Wizard.zip" .)
+          (cd artifacts/toolbox && zip -q -r -X "$GITHUB_WORKSPACE/dist/FRo-Toolbox.zip" .)
           (cd dist && sha256sum *.zip FRo-Update.exe > SHA256SUMS.txt)
           ls -la dist
 
