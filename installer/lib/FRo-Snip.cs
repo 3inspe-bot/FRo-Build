@@ -1,25 +1,27 @@
-// FRo Snip: Win+Shift+S starts the screen snip of FRo Files, whether FRo Files
-// is running or not. It runs on its own, small and in the background, from
-// sign-in (HKCU Run), and does nothing but wait for that key.
+﻿// FRo Snip: Win+Shift+S, a screen snip at once, like Windows' own. It runs on
+// its own, small and in the background, from sign-in, and waits for that key.
 //
 //   FRo-Snip.exe            wait for Win+Shift+S (one copy per user session)
 //   FRo-Snip.exe --now      start a snip at once, as the key does
 //
-// The snip itself is FRo Files' own, or the original rustyfiles' (its "--snip",
-// for a Windows with the original apps in place of the FRo ones). With FRo Files,
-// so that it comes at once, FRo Snip keeps
-// one "FRoFiles.exe --snip-wait" in the background: FRo Files already started,
-// with no window, waiting for the signal (the event Local\FRo.Snip.Go) that
-// this program sets on the key. When no process waits, "FRoFiles.exe --snip"
-// opens the snip as a separate process that ends when the snip is over (slower:
-// a whole start of FRo Files), and the waiting one is started again for the next.
-// The original has no waiting process: each snip is "rustyfiles.exe --snip".
-// With neither installed the key is left to Windows.
+// The snip is FRo Snip's own: the screen is taken the moment the key is pressed
+// and shown, dimmed, over everything; a rectangle drawn with the mouse is copied
+// to the clipboard and saved to Pictures\Screenshots, and a small notice shows it
+// (a click opens it). A click with no rectangle, or Enter, takes the whole screen
+// the pointer is on; Esc or the right button cancels. Nothing has to start first,
+// so it comes as fast as Windows' own.
+//
+// With FRo Files (the FRo build) installed, its own snip is used instead: FRo Snip
+// keeps one "FRoFiles.exe --snip-wait" in the background (FRo Files started, no
+// window), waiting for the signal (the event Local\FRo.Snip.Go) set on the key.
 //
 // Built by FRo Setup with the C# compiler of the .NET Framework that every
 // Windows has, so the playbook carries no ready-made program.
 using System;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Windows.Forms;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -63,6 +65,10 @@ static class FRoSnip
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr mod, uint thread);
     [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG msg);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG msg);
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll", EntryPoint = "SendInput")] static extern uint SendInput64(uint n, INPUT64[] inputs, int size);
@@ -89,7 +95,14 @@ static class FRoSnip
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Length > 0 && args[0] == "--now") return StartSnip() ? 0 : 1;
+        // the screen in its real pixels, each monitor at its own scale (else a scaled screen is taken blurred and shifted)
+        try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); }
+        catch { try { SetProcessDPIAware(); } catch { } }
+        if (args.Length > 0 && args[0] == "--now")
+        {
+            nowMode = true;
+            return StartSnip() ? 0 : 1;
+        }
 
         bool first;
         using (var one = new Mutex(true, @"Local\FRo.Snip", out first))
@@ -107,6 +120,7 @@ static class FRoSnip
             while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
             {
                 if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_SNIP) StartSnip();
+                else { TranslateMessage(ref msg); DispatchMessage(ref msg); }   // the notice's window
             }
         }
         return 0;
@@ -140,7 +154,7 @@ static class FRoSnip
                     // while another program had the input would otherwise stay "down" here)
                     bool win = (lwin || rwin) && (Held(VK_LWIN) || Held(VK_RWIN));
                     bool sh = shift && Held(VK_SHIFT);
-                    if (win && sh && !ctrl && !alt && app != null)
+                    if (win && sh && !ctrl && !alt)
                     {
                         sTaken = true;
                         Mask();
@@ -182,28 +196,29 @@ static class FRoSnip
 
     static DateTime last = DateTime.MinValue;
 
+    static bool nowMode;   // --now: no message loop of our own, the notice gets one
+
     static bool StartSnip()
     {
         // one snip at a time: a second press while the first is still opening is dropped
         if ((DateTime.UtcNow - last).TotalMilliseconds < 800) return true;
         last = DateTime.UtcNow;
         string exe = app ?? FindFiles();
-        if (exe == null) return false;
-        // the original: a snip of its own each time
-        if (!IsFRo(exe)) return Run("--snip");
-        // the fast way: the waiting FRo Files takes the snip at once
-        IntPtr go = OpenEvent(EVENT_MODIFY_STATE, false, GO);
-        if (go != IntPtr.Zero)
+        if (IsFRo(exe))
         {
-            bool set = SetEvent(go);
-            CloseHandle(go);
-            if (set) return true;
+            // FRo Files: the waiting one takes the snip at once
+            IntPtr go = OpenEvent(EVENT_MODIFY_STATE, false, GO);
+            if (go != IntPtr.Zero)
+            {
+                bool set = SetEvent(go);
+                CloseHandle(go);
+                if (set) return true;
+            }
+            // nobody waits (it was closed, or not started yet): our own snip now, and the waiting one again a little later
+            new Thread(() => { Thread.Sleep(4000); if (!Waiting()) Run("--snip-wait"); }) { IsBackground = true }.Start();
         }
-        // nobody waits (it was closed, or not started yet): a snip of its own now, and the waiting one again a little later, so
-        // that the two starts do not slow each other down
-        if (!Run("--snip")) return false;
-        new Thread(() => { Thread.Sleep(4000); if (!Waiting()) Run("--snip-wait"); }) { IsBackground = true }.Start();
-        return true;
+        try { return Snip.Take(nowMode); }
+        catch { return false; }
     }
 
     static bool Waiting()
@@ -237,11 +252,243 @@ static class FRoSnip
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"FRo Files\FRoFiles.exe"),
             // a copy kept together, as in the test kit
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FRoFiles.exe"),
-            // the original rustyfiles, as its own setup installs it (Velopack, per user)
-            Path.Combine(local, @"rustyfiles\current\rustyfiles.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"rustyfiles\rustyfiles.exe"),
         };
         foreach (string p in places) if (File.Exists(p)) return p;
         return null;
+    }
+}
+
+// The snip itself: the screen as it was at the key, dimmed, a rectangle drawn on it
+static class Snip
+{
+    public static bool Take(bool now)
+    {
+        Rectangle virt = SystemInformation.VirtualScreen;
+        Bitmap shot = new Bitmap(virt.Width, virt.Height, PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(shot)) g.CopyFromScreen(virt.Location, Point.Empty, virt.Size, CopyPixelOperation.SourceCopy);
+        Bitmap result;
+        using (SnipForm f = new SnipForm(shot, virt))
+        {
+            f.ShowDialog();
+            result = f.Result;
+        }
+        shot.Dispose();
+        if (result == null) return true;   // cancelled
+        CopyToClipboard(result);
+        string file = Save(result);
+        Notice n = new Notice(result, file);
+        if (now) Application.Run(n); else n.Show();
+        return true;
+    }
+
+    static void CopyToClipboard(Bitmap b)
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            try { Clipboard.SetDataObject(new DataObject(DataFormats.Bitmap, b), true, 3, 100); return; }
+            catch { Thread.Sleep(100); }
+        }
+    }
+
+    static string Save(Bitmap b)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots");
+            Directory.CreateDirectory(dir);
+            string name = "Screenshot " + DateTime.Now.ToString("yyyy-MM-dd HHmmss");
+            string file = Path.Combine(dir, name + ".png");
+            for (int i = 2; File.Exists(file); i++) file = Path.Combine(dir, name + " (" + i + ").png");
+            b.Save(file, ImageFormat.Png);
+            return file;
+        }
+        catch { return null; }
+    }
+}
+
+sealed class SnipForm : Form
+{
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
+    readonly Bitmap shot, dimmed;
+    readonly Rectangle virt;
+    readonly Pen edge = new Pen(Color.White, 1);
+    Point start;
+    Rectangle sel;
+    bool dragging;
+    public Bitmap Result;
+
+    public SnipForm(Bitmap shot, Rectangle virt)
+    {
+        this.shot = shot;
+        this.virt = virt;
+        // the dimmed screen, made once: a move then only paints what changed
+        dimmed = new Bitmap(shot);
+        using (Graphics g = Graphics.FromImage(dimmed))
+        using (Brush dim = new SolidBrush(Color.FromArgb(115, 0, 0, 0)))
+            g.FillRectangle(dim, 0, 0, dimmed.Width, dimmed.Height);
+        Text = "FRo Snip";
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        AutoScaleMode = AutoScaleMode.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        KeyPreview = true;
+        Cursor = Cursors.Cross;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
+        Bounds = virt;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x02E0) { m.Result = IntPtr.Zero; return; }   // WM_DPICHANGED: the window stays in real pixels
+        base.WndProc(ref m);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        Bounds = virt;
+        // in front, with the keyboard (Esc, Enter): the key's thread may hand it over
+        IntPtr fg = GetForegroundWindow();
+        uint fgThread = GetWindowThreadProcessId(fg, IntPtr.Zero), me = GetCurrentThreadId();
+        if (fgThread != 0 && fgThread != me) AttachThreadInput(me, fgThread, true);
+        SetForegroundWindow(Handle);
+        Activate();
+        if (fgThread != 0 && fgThread != me) AttachThreadInput(me, fgThread, false);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        Rectangle clip = e.ClipRectangle;
+        g.DrawImage(dimmed, clip, clip, GraphicsUnit.Pixel);
+        if (sel.Width > 0 && sel.Height > 0)
+        {
+            Rectangle lit = Rectangle.Intersect(sel, clip);
+            if (lit.Width > 0 && lit.Height > 0) g.DrawImage(shot, lit, lit, GraphicsUnit.Pixel);
+            g.DrawRectangle(edge, sel.X, sel.Y, sel.Width - 1, sel.Height - 1);
+        }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Right) { Close(); return; }
+        if (e.Button != MouseButtons.Left) return;
+        dragging = true;
+        start = e.Location;
+        Select(Rectangle.Empty);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (!dragging) return;
+        int x = Math.Min(start.X, e.X), y = Math.Min(start.Y, e.Y);
+        Select(new Rectangle(x, y, Math.Abs(e.X - start.X) + 1, Math.Abs(e.Y - start.Y) + 1));
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left || !dragging) return;
+        dragging = false;
+        if (sel.Width >= 4 && sel.Height >= 4) Finish(sel);
+        else Finish(ScreenUnderPointer());   // a click: the whole screen it is on
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape) Close();
+        else if (e.KeyCode == Keys.Enter) Finish(ScreenUnderPointer());
+    }
+
+    Rectangle ScreenUnderPointer()
+    {
+        Rectangle b = Screen.FromPoint(Cursor.Position).Bounds;
+        b.Offset(-virt.X, -virt.Y);
+        return Rectangle.Intersect(b, new Rectangle(0, 0, shot.Width, shot.Height));
+    }
+
+    void Select(Rectangle r)
+    {
+        Rectangle old = sel;
+        sel = r;
+        Rectangle dirty = old.IsEmpty ? r : (r.IsEmpty ? old : Rectangle.Union(old, r));
+        if (dirty.IsEmpty) return;
+        dirty.Inflate(2, 2);
+        Invalidate(dirty);
+    }
+
+    void Finish(Rectangle r)
+    {
+        if (r.Width > 0 && r.Height > 0) Result = shot.Clone(r, PixelFormat.Format32bppArgb);
+        Close();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { dimmed.Dispose(); edge.Dispose(); }
+        base.Dispose(disposing);
+    }
+}
+
+// "Copied and saved": a small window at the corner for a few seconds; a click opens the picture
+sealed class Notice : Form
+{
+    readonly Bitmap thumb;
+    readonly string file;
+    readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+
+    public Notice(Bitmap picture, string file)
+    {
+        this.file = file;
+        Text = "FRo Snip";
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        AutoScaleMode = AutoScaleMode.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        BackColor = Color.FromArgb(24, 24, 24);
+        Cursor = Cursors.Hand;
+        float scale = DeviceDpi / 96f;
+        int pad = (int)(12 * scale), tw = (int)(96 * scale), th = (int)(64 * scale);
+        // the picture, fitted into the thumbnail box
+        double k = Math.Min((double)tw / picture.Width, (double)th / picture.Height);
+        int w = Math.Max(1, (int)(picture.Width * k)), h = Math.Max(1, (int)(picture.Height * k));
+        thumb = new Bitmap(w, h);
+        using (Graphics g = Graphics.FromImage(thumb))
+        {
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(picture, 0, 0, w, h);
+        }
+        var pic = new PictureBox { Image = thumb, SizeMode = PictureBoxSizeMode.CenterImage, Bounds = new Rectangle(pad, pad, tw, th), BackColor = BackColor };
+        var title = new Label { Text = "Snip copied", ForeColor = Color.White, AutoSize = true, Font = new Font("Segoe UI Semibold", 14f * scale, GraphicsUnit.Pixel), Location = new Point(pad * 2 + tw, pad + (int)(6 * scale)), BackColor = BackColor };
+        var sub = new Label { Text = file != null ? "Saved to Pictures\\Screenshots" : "Not saved", ForeColor = Color.FromArgb(170, 170, 170), AutoSize = true, Font = new Font("Segoe UI", 12f * scale, GraphicsUnit.Pixel), Location = new Point(pad * 2 + tw, pad + (int)(32 * scale)), BackColor = BackColor };
+        Controls.Add(pic); Controls.Add(title); Controls.Add(sub);
+        ClientSize = new Size(pad * 3 + tw + (int)(230 * scale), pad * 2 + th);
+        Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Location = new Point(wa.Right - Width - pad, wa.Bottom - Height - pad);
+        foreach (Control c in Controls) c.Click += (s, e) => OpenAndClose();
+        Click += (s, e) => OpenAndClose();
+        timer.Interval = 4000;
+        timer.Tick += (s, e) => Close();
+        timer.Start();
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    void OpenAndClose()
+    {
+        if (file != null) { try { Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }); } catch { } }
+        Close();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { timer.Dispose(); thumb.Dispose(); }
+        base.Dispose(disposing);
     }
 }

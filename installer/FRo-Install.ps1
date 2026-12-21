@@ -357,7 +357,7 @@ function Get-CsTool([string]$Name) {
         try { Remove-Item $exe -Force -ErrorAction Stop }
         catch { Move-Item $exe ("$exe.old-" + [DateTime]::Now.Ticks) -Force }
     }
-    Run $csc @('/nologo', '/codepage:65001', '/target:winexe', '/optimize+', '/r:System.Web.Extensions.dll', "/out:$exe", $src)
+    Run $csc @('/nologo', '/codepage:65001', '/target:winexe', '/optimize+', '/r:System.Web.Extensions.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', "/out:$exe", $src)
     if (-not (Test-Path $exe)) { throw "$Name.exe was not compiled" }
     return $exe
 }
