@@ -313,6 +313,8 @@ function Disable-EdgeUpdate {
 function Install-WebView2 {
     if (Test-WebView2) { Disable-EdgeUpdate; return }
     $setup = Join-Path $Here 'webview2\MicrosoftEdgeWebview2Setup.exe'
+    # with -From: the standalone installer in that folder installs with no internet
+    if ($From -and (Test-Path (Join-Path $From 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'))) { $setup = Join-Path $From 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe' }
     if (-not (Test-Path $setup)) { $setup = Join-Path $Work 'MicrosoftEdgeWebview2Setup.exe'; Get-File $WebView2Online $setup }
     # an entry left by the Edge removal (files gone) makes the installer think it is there
     Remove-Item "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$WebView2Guid" -Recurse -Force -ErrorAction SilentlyContinue
@@ -414,6 +416,9 @@ function Install-ModsCompiler {
     if (Test-Path (Join-Path $dest 'bin\clang++.exe')) { return }
     Say '      the compiler for FRo Mods (LLVM MinGW, about 150 MB)...' 'DarkGray'
     $zip = Join-Path $Work 'llvm-mingw.zip'
+    # with -From: the same release in that folder (llvm-mingw.zip), used in place: no download
+    $local = if ($From) { Join-Path $From 'llvm-mingw.zip' }
+    if ($local -and (Test-Path $local) -and (Get-FileHash $local -Algorithm SHA256).Hash -eq $LlvmMingw.Sha256) { $zip = $local }
     if (-not (Test-Path $zip) -or (Get-FileHash $zip -Algorithm SHA256).Hash -ne $LlvmMingw.Sha256) { Get-File $LlvmMingw.Url $zip }
     if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $LlvmMingw.Sha256) { throw 'the LLVM MinGW download is not the expected file' }
     $tmp = Join-Path $Work 'llvm-mingw'
@@ -427,7 +432,7 @@ function Install-ModsCompiler {
     & robocopy.exe (Join-Path $tmp $r) $dest /E /XC /XN /XO /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    if ($zip -ne $local) { Remove-Item $zip -Force -ErrorAction SilentlyContinue }
     if (-not (Test-Path (Join-Path $dest 'bin\clang++.exe'))) { throw 'clang++.exe is missing after the compiler was added' }
     Say '      compiler: LLVM MinGW 20250417' 'Green'
 }
@@ -862,6 +867,9 @@ if ($Update) {
     Set-Content -Path (Join-Path $Here 'apps.txt') -Value $failed
     $user = "$env:USERDOMAIN\$env:USERNAME"
     $cmd = "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Here 'FRo-Install.ps1')`""
+    # the builds come from a folder (the playbook's own copy): the next try takes them from there too
+    if ($From) { $cmd += " -From `"$((Resolve-Path $From).Path)`"" }
+    if ($Tag) { $cmd += " -Tag $Tag" }
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $cmd
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $trigger.Delay = 'PT30S'
